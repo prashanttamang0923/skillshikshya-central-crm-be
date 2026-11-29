@@ -329,6 +329,25 @@ class OnlineCounselingTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
         self.assertIn('refused the API token', response.data['detail'])
 
+    def test_answers_that_are_lists_or_numbers(self):
+        odd = booking(8, hours=3, email=None)
+        odd['contact']['phone_number'] = None
+        odd['questions'] = [
+            {'question': 'Courses?', 'answer': ['Python', 'Excel', '']},
+            {'question': 'Age', 'answer': 21},
+            {'question': 'Nothing', 'answer': []},
+            {'question': 'Blank', 'answer': None},
+        ]
+        with self._with(FakeTidyCal([odd])):
+            response = self.client.get('/api/online-counseling/bookings/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        row = response.data['results'][0]
+        self.assertEqual(row['questions'], [
+            {'question': 'Courses?', 'answer': 'Python, Excel'},
+            {'question': 'Age', 'answer': '21'},
+        ])
+        self.assertEqual((row['email'], row['phone'], row['lead']), ('', '', None))
+
     def test_booking_types(self):
         with self._with(FakeTidyCal([])):
             response = self.client.get('/api/online-counseling/booking-types/')
