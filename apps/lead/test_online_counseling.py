@@ -164,36 +164,63 @@ def _iso(moment):
     return moment.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000000Z')
 
 
-class FakeTidyCal:
-    """Stands in for requests.get against https://tidycal.com/api."""
+TEAM_TYPE = {'id': 70, 'title': 'Excel at your Career', 'duration_minutes': 30, 'price': None,
+             'currency_code': 'NPR', 'team_id': 1319,
+             'booking_page_url': 'https://tidycal.com/team/ss/excel-at-your-career'}
 
-    def __init__(self, bookings, types=None, me=None, status_code=200):
+
+class FakeTidyCal:
+    """Stands in for requests.get against https://tidycal.com/api.
+
+    Like TidyCal, the yes/no filters take only "true" or "false", and a team's
+    booking list takes no date filter or sort order and comes 100 a page.
+    """
+
+    def __init__(self, bookings, types=None, me=None, status_code=200, team_bookings=()):
         self.bookings = bookings
         self.types = types or [{'id': 7, 'title': 'Free counseling', 'duration_minutes': 30,
                                 'price': None, 'currency_code': 'NPR',
-                                'url': 'https://tidycal.com/ss/free'}]
+                                'booking_page_url': 'https://tidycal.com/ss/free'}]
         self.me = me or {'name': 'SkillShikshya', 'email': 'hello@example.com', 'vanity_path': 'ss'}
+        self.teams = [{'id': 1319, 'name': 'Skill Shikshya'}, {'id': 481, 'name': 'Vrit Technologies'}]
+        self.team_bookings = list(team_bookings)
         self.status_code = status_code
         self.calls = []
 
     def __call__(self, url, params=None, headers=None, timeout=None):
         path = url.removeprefix('https://tidycal.com/api')
+        params = params or {}
         self.calls.append((path, params, headers))
         if self.status_code != 200:
             return _response(self.status_code, {'message': 'Unauthenticated.'})
+        for name in ('include_teams', 'cancelled'):
+            if name in params and params[name] not in ('true', 'false'):
+                label = name.replace('_', ' ')
+                return _response(422, {'message': f'The selected {label} is invalid.'})
         if path == '/me':
             return _response(200, self.me)
         if path == '/booking-types':
             return _response(200, {'data': self.types, 'next_page_url': None})
+        if path == '/teams':
+            return _response(200, {'data': self.teams, 'links': {'next': None}})
+        if path == '/teams/1319/booking-types':
+            return _response(200, {'data': [TEAM_TYPE], 'links': {'next': None}})
+        if path == '/teams/1319/bookings':
+            page = int(params.get('page', 1))
+            rows = self.team_bookings[(page - 1) * 100:page * 100]
+            more = len(self.team_bookings) > page * 100
+            return _response(200, {'data': rows, 'links': {'next': 'next' if more else None}})
         if path == '/bookings':
-            cancelled = bool((params or {}).get('cancelled'))
+            cancelled = params.get('cancelled') == 'true'
             rows = [b for b in self.bookings if bool(b.get('cancelled_at')) == cancelled or not cancelled]
             return _response(200, {'data': rows, 'next_page_url': None})
         return _response(404, {'message': 'Not found'})
 
 
-def booking(id, *, hours, name='Asha', email='asha@example.com', phone=None, cancelled=False):
+def booking(id, *, hours, name='Asha', email='asha@example.com', phone=None, cancelled=False,
+            kind=None):
     starts = timezone.now() + timedelta(hours=hours)
+    extra = {'booking_type': kind, 'booking_type_id': kind['id']} if kind else {}
     return {
         'id': id, 'booking_type_id': 7, 'contact_id': id,
         'starts_at': _iso(starts), 'ends_at': _iso(starts + timedelta(minutes=30)),
@@ -204,6 +231,7 @@ def booking(id, *, hours, name='Asha', email='asha@example.com', phone=None, can
         'hosts': [{'id': 1, 'name': 'Counselor'}],
         'cancelled_at': _iso(timezone.now()) if cancelled else None,
         'created_at': _iso(timezone.now()),
+        **extra,
     }
 
 
@@ -235,7 +263,7 @@ class OnlineCounselingTests(APITestCase):
     def test_not_set_up(self):
         TidyCalSettings.objects.all().delete()
         response = self.client.get('/api/online-counseling/')
-        self.assertEqual(response.data, {'ready': False, 'account': None, 'counts': None})
+        self.assertEqual(response.data, {'ready': False, 'account': None, 'team': None, 'counts': None})
         response = self.client.get('/api/online-counseling/bookings/')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
@@ -266,6 +294,7 @@ class OnlineCounselingTests(APITestCase):
         path, params, headers = fake.calls[0]
         self.assertEqual(path, '/bookings')
         self.assertEqual(params['order_by'], 'starts_at asc')
+        self.assertEqual(params['include_teams'], 'true')
         self.assertEqual(headers['Authorization'], 'Bearer tidycal-test-token-123456')
 
     def test_past_and_cancelled(self):
@@ -275,7 +304,7 @@ class OnlineCounselingTests(APITestCase):
             cancelled = self.client.get('/api/online-counseling/bookings/?view=cancelled').data['results']
         self.assertEqual([r['id'] for r in past], [1])
         self.assertEqual([(r['id'], r['status']) for r in cancelled], [(5, 'cancelled')])
-        self.assertEqual(fake.calls[-1][1]['cancelled'], 1)
+        self.assertEqual(fake.calls[-1][1]['cancelled'], 'true')
 
     def test_summary(self):
         fake = FakeTidyCal([booking(3, hours=1), booking(4, hours=24 * 10), booking(1, hours=-48)])
@@ -304,6 +333,60 @@ class OnlineCounselingTests(APITestCase):
         with self._with(FakeTidyCal([])):
             response = self.client.get('/api/online-counseling/booking-types/')
         self.assertEqual(response.data['results'][0]['url'], 'https://tidycal.com/ss/free')
+
+    def _pick_team(self):
+        row = TidyCalSettings.load()
+        row.team_id, row.team_name = 1319, 'Skill Shikshya'
+        row.save()
+
+    def test_a_picked_team_shows_only_its_bookings(self):
+        self._pick_team()
+        team = [
+            booking(11, hours=-48, kind=TEAM_TYPE),
+            booking(12, hours=5, kind=TEAM_TYPE),
+            booking(13, hours=-0.2, kind=TEAM_TYPE),
+            booking(14, hours=-200, kind=TEAM_TYPE),
+            booking(15, hours=6, cancelled=True, kind=TEAM_TYPE),
+            booking(16, hours=2, kind=TEAM_TYPE),
+        ]
+        fake = FakeTidyCal([booking(99, hours=3)], team_bookings=team)
+        with self._with(fake):
+            upcoming = self.client.get('/api/online-counseling/bookings/?view=upcoming').data
+            past = self.client.get('/api/online-counseling/bookings/?view=past').data
+            cancelled = self.client.get('/api/online-counseling/bookings/?view=cancelled').data
+            types = self.client.get('/api/online-counseling/booking-types/').data['results']
+        self.assertEqual([r['id'] for r in upcoming['results']], [13, 16, 12])
+        self.assertEqual([r['id'] for r in past['results']], [11, 14])
+        self.assertEqual([r['id'] for r in cancelled['results']], [15])
+        self.assertEqual(upcoming['results'][0]['booking_type']['title'], 'Excel at your Career')
+        self.assertFalse(upcoming['has_next'])
+        self.assertEqual([t['title'] for t in types], ['Excel at your Career'])
+        paths = {c[0] for c in fake.calls}
+        self.assertNotIn('/bookings', paths)
+        # The whole team list is read once and then cached.
+        self.assertEqual(sum(1 for c in fake.calls if c[0] == '/teams/1319/bookings'), 1)
+
+    def test_a_team_with_many_bookings(self):
+        self._pick_team()
+        team = [booking(i, hours=-(i + 1), kind=TEAM_TYPE) for i in range(1, 131)]
+        fake = FakeTidyCal([], team_bookings=team)
+        with self._with(fake):
+            first = self.client.get('/api/online-counseling/bookings/?view=past').data
+            last = self.client.get('/api/online-counseling/bookings/?view=past&page=3').data
+        self.assertEqual(sum(1 for c in fake.calls if c[0] == '/teams/1319/bookings'), 2)
+        self.assertEqual((len(first['results']), first['has_next']), (50, True))
+        self.assertEqual(first['results'][0]['id'], 1)
+        self.assertEqual((len(last['results']), last['has_next']), (30, False))
+
+    def test_team_summary(self):
+        self._pick_team()
+        team = [booking(21, hours=1, kind=TEAM_TYPE), booking(22, hours=-48, kind=TEAM_TYPE)]
+        with self._with(FakeTidyCal([booking(99, hours=3)], team_bookings=team)):
+            response = self.client.get('/api/online-counseling/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data['team'], {'id': 1319, 'name': 'Skill Shikshya'})
+        self.assertEqual(response.data['account']['booking_page'], 'https://tidycal.com/team/ss')
+        self.assertEqual((response.data['counts']['upcoming'], response.data['counts']['next']['id']), (1, 21))
 
 
 @override_settings(TIDYCAL_API_TOKEN='')
@@ -357,6 +440,34 @@ class TidyCalSettingsTests(APITestCase):
             )
         self.assertEqual((response.data['ok'], response.data['account']['email']), (True, 'hello@example.com'))
         self.assertIsNone(TidyCalSettings.load())
+
+    def test_pick_a_team(self):
+        row = TidyCalSettings()
+        row.api_token = 'abcdefghijklmnop1234'
+        row.save()
+        with self._with(FakeTidyCal([])):
+            shown = self.client.get('/api/settings/tidycal/').data
+            self.assertEqual([t['name'] for t in shown['teams']], ['Skill Shikshya', 'Vrit Technologies'])
+            self.assertIsNone(shown['team'])
+            response = self.client.put('/api/settings/tidycal/', {'team_id': 1319}, format='json')
+            self.assertEqual(response.data['team'], {'id': 1319, 'name': 'Skill Shikshya'})
+            # Saving without a team keeps it; a team TidyCal doesn't list is refused.
+            self.client.put('/api/settings/tidycal/', {'api_token': ''}, format='json')
+            self.assertEqual(TidyCalSettings.load().team_id, 1319)
+            response = self.client.put('/api/settings/tidycal/', {'team_id': 5}, format='json')
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn('team_id', response.data)
+            self.assertEqual(TidyCalSettings.load().team_id, 1319)
+            response = self.client.put('/api/settings/tidycal/', {'team_id': None}, format='json')
+            self.assertIsNone(response.data['team'])
+            self.client.put('/api/settings/tidycal/', {'team_id': 1319}, format='json')
+            # A new token is another account: its team starts empty.
+            self.client.put('/api/settings/tidycal/', {'api_token': 'qrstuvwxyzabcdef5678'}, format='json')
+            self.assertIsNone(TidyCalSettings.load().team_id)
+            self.client.put('/api/settings/tidycal/', {'team_id': 1319}, format='json')
+            self.client.delete('/api/settings/tidycal/')
+        row = TidyCalSettings.load()
+        self.assertEqual((row.api_token, row.team_id, row.team_name), ('', None, ''))
 
     def test_admins_only(self):
         user = User.objects.create_user(email='plain@test.com', name='Plain', password='pass')

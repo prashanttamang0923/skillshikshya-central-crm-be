@@ -22,7 +22,9 @@ from apps.global_config.serializers.saved_settings import (
     EmailSettingsSerializer, EmailTestSerializer, OrganisationSettingsSerializer,
     StorageSettingsSerializer, StorageTestSerializer, TidyCalSettingsSerializer,
 )
-from apps.global_config.tidycal import TidyCalError, account, run_tidycal_test, tidycal_config
+from apps.global_config.tidycal import (
+    TidyCalError, account, run_tidycal_test, teams, tidycal_config,
+)
 
 
 def _person(user):
@@ -186,10 +188,11 @@ def organisation_settings(request):
 
 def _tidycal_payload():
     cfg = tidycal_config()
-    connected, error = None, ''
+    connected, team_list, error = None, [], ''
     if cfg.ready:
         try:
             connected = account(cfg)
+            team_list = teams(cfg)
         except TidyCalError as exc:
             error = exc.message
     return {
@@ -199,28 +202,57 @@ def _tidycal_payload():
         'token_hint': cfg.token_hint,
         'account': connected,
         'account_error': error,
+        'team': {'id': cfg.team_id, 'name': cfg.team_name} if cfg.team_id else None,
+        'teams': team_list,
         **_saved_meta(TidyCalSettings),
     }
+
+
+def _pick_team(row, cfg, team_id):
+    """Set the row's team from TidyCal's list. Returns an error message, or ''."""
+    if team_id is None:
+        row.team_id, row.team_name = None, ''
+        return ''
+    try:
+        found = {t['id']: t for t in teams(cfg)}
+    except TidyCalError as exc:
+        return exc.message
+    if team_id not in found:
+        return 'Pick one of the TidyCal teams.'
+    row.team_id, row.team_name = team_id, found[team_id]['name']
+    return ''
 
 
 @api_view(['GET', 'PUT', 'DELETE'])
 @permission_classes([IsAdminUser])
 def tidycal_settings(request):
-    """The TidyCal token. PUT saves it (blank keeps the one in use); DELETE removes it."""
+    """The TidyCal token and team.
+
+    PUT saves them: a blank token keeps the one in use, a left-out team keeps
+    the team (a new token's account starts with none). DELETE removes both.
+    """
     if request.method == 'GET':
         return Response(_tidycal_payload())
 
     row = TidyCalSettings.load() or TidyCalSettings()
     if request.method == 'DELETE':
         row.api_token = ''
+        row.team_id, row.team_name = None, ''
     else:
         serializer = TidyCalSettingsSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        token = serializer.validated_data.get('api_token') or tidycal_config().api_token
+        current = tidycal_config()
+        token = serializer.validated_data.get('api_token') or current.api_token
         if not token:
             return Response(
                 {'api_token': ['Enter the API token.']}, status=status.HTTP_400_BAD_REQUEST,
             )
+        if 'team_id' in serializer.validated_data:
+            problem = _pick_team(row, replace(current, api_token=token), serializer.validated_data['team_id'])
+            if problem:
+                return Response({'team_id': [problem]}, status=status.HTTP_400_BAD_REQUEST)
+        elif token != current.api_token:
+            row.team_id, row.team_name = None, ''
         row.api_token = token
     row.updated_by = request.user
     row.save()

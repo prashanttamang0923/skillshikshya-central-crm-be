@@ -3,15 +3,22 @@
 Bookings are read from TidyCal (see apps/global_config/tidycal.py) and never
 stored. A booking is matched to a lead the user can see by email, else by
 phone number (the same matching as phone-match).
+
+With a team picked on Settings › TidyCal, only that team's bookings show.
+TidyCal's team list takes no date filter or sort order, so the whole list is
+read (cached for a short time) and split into upcoming, past and cancelled
+here.
 """
+import re
 from datetime import timedelta
 
+from django.core.cache import cache
 from django.db.models.functions import Lower
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.global_config.filters import LeadBranchFilterBackend
-from apps.global_config.tidycal import cached_get, has_next_page
+from apps.global_config.tidycal import cached_get, has_next_page, tidycal_get
 from apps.lead.models import Lead
 from apps.lead.phones import MIN_DIGITS, phone_key, phone_matches
 
@@ -20,6 +27,11 @@ VIEWS = ('upcoming', 'past', 'cancelled')
 LONGEST_SESSION = timedelta(hours=8)
 MAX_TYPE_PAGES = 10
 SUMMARY_PAGES = 3
+# A team's bookings: up to this many TidyCal pages of 100, cached this long.
+MAX_TEAM_PAGES = 20
+TEAM_CACHE_SECONDS = 90
+TEAM_PAGE_SIZE = 50
+TEAM_PAGE = re.compile(r'^(https://tidycal\.com/team/[^/]+)/')
 
 
 def _iso(moment):
@@ -27,10 +39,11 @@ def _iso(moment):
 
 
 def booking_types(cfg):
-    """Every booking type, by id. Cached for 5 minutes."""
+    """Every booking type (the team's, with a team picked), by id. Cached for 5 minutes."""
+    path = f'/teams/{cfg.team_id}/booking-types' if cfg.team_id else '/booking-types'
     types = {}
     for page in range(1, MAX_TYPE_PAGES + 1):
-        data = cached_get(cfg, '/booking-types', {'page': page}, seconds=300)
+        data = cached_get(cfg, path, {'page': page}, seconds=300)
         for item in data.get('data') or []:
             types[item.get('id')] = item
         if not has_next_page(data):
@@ -46,7 +59,7 @@ def booking_type_row(item):
         'duration_minutes': item.get('duration_minutes'),
         'price': float(price) if price not in (None, '') else None,
         'currency_code': item.get('currency_code') or '',
-        'url': item.get('url') or '',
+        'url': item.get('booking_page_url') or item.get('url') or '',
         'private': bool(item.get('private')),
         'disabled': bool(item.get('disabled_at')),
     }
@@ -59,13 +72,13 @@ def _fetch(cfg, view, page):
     pages after it from the same moment.
     """
     now = timezone.now().replace(second=0, microsecond=0)
-    params = {'page': page, 'include_teams': 1}
+    params = {'page': page, 'include_teams': 'true'}
     if view == 'upcoming':
         params.update(starts_at=_iso(now - LONGEST_SESSION), order_by='starts_at asc')
     elif view == 'past':
         params.update(ends_at=_iso(now), order_by='starts_at desc')
     else:
-        params.update(cancelled=1, order_by='cancelled_at desc')
+        params.update(cancelled='true', order_by='cancelled_at desc')
     return cached_get(cfg, '/bookings', params, seconds=60)
 
 
@@ -88,6 +101,54 @@ def _keep(view, booking, now):
     if view == 'upcoming':
         return booking['_ends'] is None or booking['_ends'] > now
     return True
+
+
+def team_page(cfg):
+    """The team's TidyCal page, from its booking types' links (tidycal.com/team/<name>/...)."""
+    for item in booking_types(cfg).values():
+        found = TEAM_PAGE.match(item.get('booking_page_url') or item.get('url') or '')
+        if found:
+            return found.group(1)
+    return ''
+
+
+def _team_bookings(cfg):
+    """Every booking of the picked team, read page by page and cached."""
+    key = f'tidycal:{cfg.cache_prefix}:team:{cfg.team_id}:bookings'
+    rows = cache.get(key)
+    if rows is None:
+        rows = []
+        for page in range(1, MAX_TEAM_PAGES + 1):
+            data = tidycal_get(cfg, f'/teams/{cfg.team_id}/bookings', {'page': page})
+            rows += data.get('data') or []
+            if not has_next_page(data):
+                break
+        cache.set(key, rows, TEAM_CACHE_SECONDS)
+    return _parse([dict(row) for row in rows])
+
+
+def _team_view(cfg, view, now):
+    """The team's bookings for one view, in the same order as the TidyCal views."""
+    def upcoming(b):
+        if b['_ends']:
+            return b['_ends'] > now
+        return b['_starts'] is not None and b['_starts'] > now - LONGEST_SESSION
+
+    bookings = _team_bookings(cfg)
+    if view == 'cancelled':
+        rows = [b for b in bookings if b.get('cancelled_at')]
+        return sorted(rows, key=lambda b: b.get('cancelled_at') or '', reverse=True)
+    rows = [b for b in bookings if not b.get('cancelled_at') and upcoming(b) == (view == 'upcoming')]
+    return sorted(
+        rows, key=lambda b: b['_starts'] or now, reverse=view == 'past',
+    )
+
+
+def _types_if_needed(cfg, bookings):
+    """TidyCal puts the booking type on each booking; look types up only if one lacks it."""
+    if all(isinstance(b.get('booking_type'), dict) for b in bookings):
+        return {}
+    return booking_types(cfg)
 
 
 def _lead_finder(request, bookings):
@@ -140,7 +201,8 @@ def _lead_finder(request, bookings):
 def _row(booking, types, find_lead, now):
     contact = booking.get('contact') or {}
     starts, ends = booking['_starts'], booking['_ends']
-    kind = types.get(booking.get('booking_type_id')) or booking.get('booking_type')
+    embedded = booking.get('booking_type')
+    kind = types.get(booking.get('booking_type_id')) or (embedded if isinstance(embedded, dict) else None)
     return {
         'id': booking.get('id'),
         'status': _status(booking, now),
@@ -175,14 +237,21 @@ def _parse(bookings):
 def bookings_page(cfg, request, view, page):
     """{'results', 'page', 'has_next'} for the Online counseling list."""
     now = timezone.now()
-    data = _fetch(cfg, view, page)
-    bookings = [b for b in _parse(list(data.get('data') or [])) if _keep(view, b, now)]
-    types = booking_types(cfg) if bookings else {}
+    if cfg.team_id:
+        rows = _team_view(cfg, view, now)
+        start = (page - 1) * TEAM_PAGE_SIZE
+        bookings = rows[start:start + TEAM_PAGE_SIZE]
+        has_next = len(rows) > start + TEAM_PAGE_SIZE
+    else:
+        data = _fetch(cfg, view, page)
+        bookings = [b for b in _parse(list(data.get('data') or [])) if _keep(view, b, now)]
+        has_next = has_next_page(data)
+    types = _types_if_needed(cfg, bookings)
     find_lead = _lead_finder(request, bookings)
     return {
         'results': [_row(b, types, find_lead, now) for b in bookings],
         'page': page,
-        'has_next': has_next_page(data),
+        'has_next': has_next,
     }
 
 
@@ -193,19 +262,22 @@ def summary(cfg, request):
     week_end = today + timedelta(days=7)
     upcoming = []
     more = False
-    for page in range(1, SUMMARY_PAGES + 1):
-        data = _fetch(cfg, 'upcoming', page)
-        upcoming += [b for b in _parse(list(data.get('data') or [])) if _keep('upcoming', b, now)]
-        more = has_next_page(data)
-        if not more:
-            break
+    if cfg.team_id:
+        upcoming = _team_view(cfg, 'upcoming', now)
+    else:
+        for page in range(1, SUMMARY_PAGES + 1):
+            data = _fetch(cfg, 'upcoming', page)
+            upcoming += [b for b in _parse(list(data.get('data') or [])) if _keep('upcoming', b, now)]
+            more = has_next_page(data)
+            if not more:
+                break
     find_lead = _lead_finder(request, upcoming)
 
     def local_day(booking):
         return timezone.localtime(booking['_starts']).date() if booking['_starts'] else None
 
     next_one = next((b for b in upcoming if b['_starts'] and b['_starts'] > now), None)
-    types = booking_types(cfg) if next_one else {}
+    types = _types_if_needed(cfg, [next_one]) if next_one else {}
     return {
         'today': sum(1 for b in upcoming if local_day(b) == today),
         'next_7_days': sum(1 for b in upcoming if local_day(b) and local_day(b) < week_end),

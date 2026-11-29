@@ -105,11 +105,13 @@ class OrganisationSettingsSerializer(serializers.Serializer):
 
 
 class TidyCalSettingsSerializer(serializers.Serializer):
-    """The TidyCal personal access token. Blank keeps the one in use."""
+    """The TidyCal personal access token (blank keeps the one in use) and the team to show."""
 
     api_token = serializers.CharField(
         max_length=4000, required=False, allow_blank=True, write_only=True, trim_whitespace=True,
     )
+    # Left out: keep the team. None: every booking of the account.
+    team_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
 
     def validate_api_token(self, value):
         value = value.strip()
