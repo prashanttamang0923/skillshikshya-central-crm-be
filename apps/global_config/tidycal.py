@@ -2,7 +2,8 @@
 
 tidycal_config() returns the token saved on Settings › TidyCal, else the
 server's TIDYCAL_API_TOKEN. Requests go to https://tidycal.com/api with the
-token as a Bearer header. TidyCal allows 60 requests a minute per account, so
+token as a Bearer header. With a team picked there, the Online counseling page
+shows only that team's bookings. TidyCal allows 60 requests a minute per account, so
 answers are cached for a short time, keyed by the token, so a new token never
 sees the old account's data.
 """
@@ -25,6 +26,8 @@ TIMEOUT = (5, 20)  # seconds to connect, seconds to answer
 class TidyCalConfig:
     api_token: str = ''
     source: str = 'none'  # 'saved' (Settings page), 'server' (.env) or 'none'
+    team_id: int | None = None
+    team_name: str = ''
 
     @property
     def ready(self):
@@ -43,7 +46,10 @@ class TidyCalConfig:
 def tidycal_config():
     saved = TidyCalSettings.load()
     if saved is not None:
-        return TidyCalConfig(api_token=saved.api_token, source='saved')
+        return TidyCalConfig(
+            api_token=saved.api_token, source='saved',
+            team_id=saved.team_id, team_name=saved.team_name,
+        )
     token = getattr(settings, 'TIDYCAL_API_TOKEN', '')
     return TidyCalConfig(api_token=token, source='server' if token else 'none')
 
@@ -129,6 +135,23 @@ def account_of(me):
 def account(cfg):
     """The TidyCal account behind the token. Cached for 5 minutes."""
     return account_of(cached_get(cfg, '/me', seconds=300))
+
+
+MAX_TEAM_LIST_PAGES = 5
+
+
+def teams(cfg):
+    """The account's TidyCal teams as [{'id', 'name'}]. Cached for 5 minutes."""
+    found = []
+    for page in range(1, MAX_TEAM_LIST_PAGES + 1):
+        data = cached_get(cfg, '/teams', {'page': page}, seconds=300)
+        found += [
+            {'id': t.get('id'), 'name': t.get('name') or ''}
+            for t in data.get('data') or [] if t.get('id')
+        ]
+        if not has_next_page(data):
+            break
+    return sorted(found, key=lambda t: t['name'].lower())
 
 
 def run_tidycal_test(cfg):

@@ -83,9 +83,14 @@ class EmailSettings(SavedSettings):
 
 
 class TidyCalSettings(SavedSettings):
-    """TidyCal: the account whose bookings show on the Online counseling page."""
+    """TidyCal: the account whose bookings show on the Online counseling page.
+
+    With a team set, the page shows only that team's bookings.
+    """
 
     api_token_encrypted = models.TextField(blank=True)
+    team_id = models.PositiveIntegerField(null=True, blank=True)
+    team_name = models.CharField(max_length=255, blank=True)
 
     class Meta:
         db_table = 'global_tidycal_settings'

@@ -1,7 +1,8 @@
 """Online counseling page: TidyCal bookings and booking types.
 
 Anyone who can see leads can see this page. The bookings come from the one
-TidyCal account set on Settings › TidyCal.
+TidyCal account set on Settings › TidyCal, and only its team's bookings when a
+team is picked there.
 """
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -21,14 +22,20 @@ def _tidycal_error(exc):
 @api_view(['GET'])
 @permission_classes([reads('lead.view_lead')])
 def counseling_summary(request):
-    """Whether TidyCal is set up, the account, and counts of upcoming bookings."""
+    """Whether TidyCal is set up, the account (or team), and counts of upcoming bookings."""
     cfg = tidycal_config()
     if not cfg.ready:
-        return Response({'ready': False, 'account': None, 'counts': None})
+        return Response({'ready': False, 'account': None, 'team': None, 'counts': None})
     try:
+        shown = account(cfg)
+        team = None
+        if cfg.team_id:
+            team = {'id': cfg.team_id, 'name': cfg.team_name}
+            shown = {**shown, 'booking_page': counseling.team_page(cfg)}
         return Response({
             'ready': True,
-            'account': account(cfg),
+            'account': shown,
+            'team': team,
             'counts': counseling.summary(cfg, request),
         })
     except TidyCalError as exc:
@@ -60,7 +67,7 @@ def counseling_bookings(request):
 @api_view(['GET'])
 @permission_classes([reads('lead.view_lead')])
 def counseling_booking_types(request):
-    """The account's booking types: the links people book through."""
+    """The booking types (the team's, with a team picked): the links people book through."""
     cfg = tidycal_config()
     if not cfg.ready:
         return Response({'detail': NOT_SET_UP}, status=status.HTTP_400_BAD_REQUEST)
