@@ -258,6 +258,9 @@ class DueDatesSerializer(serializers.Serializer):
             self.fields.pop('reason')
             self.fields['due_dates'] = DuePartSerializer(many=True, required=False)
             self.fields['first_payment'] = FirstPaymentSerializer(required=False)
+            self.fields['sold_by'] = serializers.PrimaryKeyRelatedField(
+                queryset=User.objects.all(), required=False,
+            )
 
 
 class DueRowSerializer(serializers.Serializer):
@@ -277,6 +280,7 @@ class EnrollmentSerializer(serializers.ModelSerializer):
     lead_name = serializers.CharField(source='lead.display_name', read_only=True)
     student_name = serializers.CharField(source='student.full_name', read_only=True)
     created_by_name = serializers.CharField(source='created_by.name', read_only=True)
+    sold_by_name = serializers.CharField(source='sold_by.name', read_only=True, default=None)
     batch_name = serializers.CharField(source='batch.name', read_only=True)
     current_batch_name = serializers.CharField(source='current_batch.name', read_only=True)
     seat_state = serializers.SerializerMethodField()
@@ -307,6 +311,8 @@ class EnrollmentSerializer(serializers.ModelSerializer):
             'total_paid', 'remaining_amount', 'is_full_paid',
             # The listed fee is the price set on the course. It follows the course.
             'listed_fee',
+            # The sale day is set by Confirm enrollment.
+            'confirmed_at',
         ]
 
     def _price_is_open(self):
@@ -438,6 +444,8 @@ class EnrollmentSerializer(serializers.ModelSerializer):
                     'The batch is fixed once the enrollment is confirmed, because its '
                     'money counts there. Use Move to change where the student sits.'
                 )
+            if self._changed(attrs, 'sold_by'):
+                errors['sold_by'] = 'Use Change agent and give a reason.'
             if errors:
                 raise serializers.ValidationError(errors)
 
@@ -574,6 +582,13 @@ class ReminderLogSerializer(serializers.ModelSerializer):
 class ReasonSerializer(serializers.Serializer):
     """Body of every action that needs a reason. Blank or spaces-only is refused."""
 
+    reason = serializers.CharField()
+
+
+class AgentChangeSerializer(serializers.Serializer):
+    """Body of Change agent."""
+
+    sold_by = serializers.PrimaryKeyRelatedField(queryset=User.objects.all())
     reason = serializers.CharField()
 
 
@@ -950,6 +965,7 @@ class GlobalEnrollmentSerializer(serializers.ModelSerializer):
     branch_name = serializers.CharField(source='branch.name', read_only=True)
     batch_name = serializers.CharField(source='batch.name', read_only=True)
     current_batch_name = serializers.CharField(source='current_batch.name', read_only=True)
+    sold_by_name = serializers.CharField(source='sold_by.name', read_only=True, default=None)
     total_paid = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     remaining_amount = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     is_full_paid = serializers.BooleanField(read_only=True)
@@ -965,7 +981,8 @@ class GlobalEnrollmentSerializer(serializers.ModelSerializer):
             'course', 'course_name',
             'batch', 'batch_name', 'current_batch', 'current_batch_name',
             'seat_state', 'paused_on', 'paused_from_name',
-            'status', 'enrollment_date',
+            'status', 'enrollment_date', 'confirmed_at',
+            'sold_by', 'sold_by_name',
             'listed_fee', 'agreed_amount',
             'total_paid', 'remaining_amount', 'is_full_paid',
             'branch', 'branch_name',

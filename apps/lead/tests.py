@@ -894,6 +894,7 @@ class ConfirmEnrollmentTests(APITestCase):
         self.assertEqual(row.after, {
             'status': 'confirmed', 'student': student.student_id, 'batch': None,
             'due_dates': [{'due_on': str(date.today()), 'amount': str(self.enrollment.agreed_amount)}],
+            'agent': self.enrollment.sold_by.name, 'agent_id': self.enrollment.sold_by_id,
         })
 
     def test_confirm_makes_the_fee_invoice_once(self):

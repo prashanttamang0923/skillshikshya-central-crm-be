@@ -629,8 +629,37 @@ def payment_refusal(enrollment, amount, *, pending_too=True, leave_out=None):
     return None
 
 
+def default_agent(lead, user):
+    """Who a new sale is credited to: the lead's counselor, else the user making it."""
+    counselor = lead.assigned_counselor
+    if counselor is not None and counselor.is_active:
+        return counselor
+    return user
+
+
 @transaction.atomic
-def confirm_enrollment(enrollment, *, user, due_dates=None, first_payment=None):
+def change_agent(enrollment, *, agent, reason, user):
+    """Credit the sale to another agent, with a reason in the history."""
+    enrollment = _lock(enrollment)
+    if agent.pk == enrollment.sold_by_id:
+        raise ActionRefused(f'{agent.name} is already the agent of this enrollment.')
+    before = enrollment.sold_by
+    enrollment.sold_by = agent
+    enrollment.updated_by = user
+    enrollment.save(update_fields=['sold_by', 'updated_by', 'updated_at'])
+    EnrollmentHistory.record(
+        enrollment=enrollment,
+        action=EnrollmentHistory.Action.CHANGE_AGENT,
+        reason=reason,
+        performed_by=user,
+        before={'agent': before.name if before else None, 'agent_id': before.pk if before else None},
+        after={'agent': agent.name, 'agent_id': agent.pk},
+    )
+    return enrollment
+
+
+@transaction.atomic
+def confirm_enrollment(enrollment, *, user, due_dates=None, first_payment=None, agent=None):
     """Confirm a pending enrollment: the moment a lead becomes a student.
 
     In one step: the enrollment is confirmed, the lead's student is found or
@@ -696,7 +725,16 @@ def confirm_enrollment(enrollment, *, user, due_dates=None, first_payment=None):
     enrollment.student = student
     enrollment.status = Enrollment.Status.CONFIRMED
     enrollment.updated_by = user
-    enrollment.save(update_fields=['student', 'status', 'updated_by', 'updated_at'])
+    # The sale: its day, and the agent it counts for (picked at confirm, else
+    # the one set on the enrollment, else the lead's counselor).
+    enrollment.confirmed_at = timezone.now()
+    if agent is not None:
+        enrollment.sold_by = agent
+    elif enrollment.sold_by_id is None:
+        enrollment.sold_by = default_agent(lead, user)
+    enrollment.save(update_fields=[
+        'student', 'status', 'updated_by', 'updated_at', 'confirmed_at', 'sold_by',
+    ])
     from apps.lead.enquiries import win_for_enrollment
 
     win_for_enrollment(enrollment, user=user)
@@ -718,6 +756,8 @@ def confirm_enrollment(enrollment, *, user, due_dates=None, first_payment=None):
             'student': student.student_id,
             'batch': enrollment.current_batch.coursebatch_id if enrollment.current_batch else None,
             'due_dates': _parts_json(due_dates or []),
+            'agent': enrollment.sold_by.name if enrollment.sold_by_id else None,
+            'agent_id': enrollment.sold_by_id,
         },
     )
     from apps.lead.emails import enrollment_confirmed
