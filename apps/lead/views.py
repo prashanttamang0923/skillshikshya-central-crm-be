@@ -33,7 +33,8 @@ from apps.lead.serializers import (
     LeadSourceSerializer, CampaignSerializer, LeadStatusSerializer,
     LeadPrioritySerializer, LeadTagSerializer, LeadSerializer,
     LeadCourseInterestSerializer, EnrollmentSerializer, PaymentSerializer,
-    EnrollmentHistorySerializer, ReasonSerializer, AdjustmentSerializer, SeatActionSerializer,
+    EnrollmentHistorySerializer, ReasonSerializer, AgentChangeSerializer, AdjustmentSerializer,
+    SeatActionSerializer,
     StatusChangeSerializer,
     DueDatesSerializer, ReminderLogSerializer, GiveLicenceSerializer, TeamsLicenceSerializer,
     SendTeamsDetailsSerializer, AddTeamsAccountsSerializer,
@@ -509,7 +510,7 @@ class GlobalEnrollmentViewSet(ReadRights, viewsets.ReadOnlyModelViewSet):
         from apps.lead.services import with_seat
 
         return with_seat(Enrollment.objects.select_related(
-            'lead', 'student', 'course', 'branch', 'batch', 'current_batch',
+            'lead', 'student', 'course', 'branch', 'batch', 'current_batch', 'sold_by',
         ).prefetch_related('adjustments'))
 
     def get_permissions(self):
@@ -762,7 +763,7 @@ class EnrollmentViewSet(ReadRights, viewsets.ModelViewSet):
 
     def get_queryset(self):
         return Enrollment.objects.filter(lead_id=self.kwargs['lead_pk']).select_related(
-            'course', 'student', 'batch', 'current_batch', 'created_by', 'updated_by',
+            'course', 'student', 'batch', 'current_batch', 'created_by', 'updated_by', 'sold_by',
         ).prefetch_related(
             'payments', 'adjustments', 'payment_plans__installments', 'invoices',
             'placements__course_batch', 'placements__from_batch', 'placements__created_by',
@@ -780,7 +781,15 @@ class EnrollmentViewSet(ReadRights, viewsets.ModelViewSet):
         branch = new_record_branch(self.request, lead, given)
         self._batch_must_be_of(batch, branch)
         self._one_place_in(batch, lead)
-        enrollment = serializer.save(lead=lead, created_by=self.request.user, branch=branch)
+        # The agent credited with the sale: picked, else the lead's counselor.
+        agent = data.get('sold_by')
+        if agent is not None:
+            check_assignee(agent, branch, 'sold_by')
+        else:
+            agent = services.default_agent(lead, self.request.user)
+        enrollment = serializer.save(
+            lead=lead, created_by=self.request.user, branch=branch, sold_by=agent,
+        )
         enrollment_received(enrollment, user=self.request.user)
 
     @staticmethod
@@ -802,6 +811,10 @@ class EnrollmentViewSet(ReadRights, viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         data = serializer.validated_data
+        if data.get('sold_by') is not None and data['sold_by'] != serializer.instance.sold_by:
+            check_assignee(
+                data['sold_by'], data.get('branch', serializer.instance.branch), 'sold_by',
+            )
         if data.get('batch') is not None and data['batch'] != serializer.instance.batch:
             self._one_place_in(data['batch'], serializer.instance.lead, exclude=serializer.instance)
         if 'batch' in data or 'branch' in data:
@@ -831,6 +844,8 @@ class EnrollmentViewSet(ReadRights, viewsets.ModelViewSet):
     )
 
     def get_permissions(self):
+        if self.action == 'change_agent':
+            return [IsAuthenticated(), needs('lead.change_sale_agent')()]
         if self.action in self.STATE_ACTIONS:
             return [IsAuthenticated(), needs('lead.change_enrollment')()]
         if self.action in ['create', 'update', 'partial_update', 'destroy']:
@@ -848,17 +863,34 @@ class EnrollmentViewSet(ReadRights, viewsets.ModelViewSet):
 
         Something must be paid first. Optional body: {"due_dates": [{"due_on",
         "amount"}, ...], "first_payment": {"amount", "payment_method",
-        "payment_date", "transaction_reference", "notes"}}. A first payment
-        also needs add_payment.
+        "payment_date", "transaction_reference", "notes"}, "sold_by": user id}.
+        A first payment also needs add_payment. sold_by is the agent the sale
+        counts for; without it, the one already set on the enrollment.
         """
         enrollment = self.get_object()
         body = DueDatesSerializer(data=request.data, for_confirm=True)
         body.is_valid(raise_exception=True)
         if body.validated_data.get('first_payment') and not can(request.user, 'lead.add_payment'):
             self.permission_denied(request, message="You don't have permission to add payments.")
+        agent = body.validated_data.get('sold_by')
+        if agent is not None:
+            check_assignee(agent, enrollment.branch, 'sold_by')
         enrollment = services.confirm_enrollment(
             enrollment, user=request.user, due_dates=body.validated_data.get('due_dates'),
-            first_payment=body.validated_data.get('first_payment'),
+            first_payment=body.validated_data.get('first_payment'), agent=agent,
+        )
+        return self._fresh_reply(enrollment)
+
+    @action(detail=True, methods=['post'], url_path='agent')
+    def change_agent(self, request, *args, **kwargs):
+        """Credit the sale to another agent, with a reason. Body: {"sold_by", "reason"}."""
+        enrollment = self.get_object()
+        body = AgentChangeSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        agent = body.validated_data['sold_by']
+        check_assignee(agent, enrollment.branch, 'sold_by')
+        enrollment = services.change_agent(
+            enrollment, agent=agent, reason=body.validated_data['reason'], user=request.user,
         )
         return self._fresh_reply(enrollment)
 

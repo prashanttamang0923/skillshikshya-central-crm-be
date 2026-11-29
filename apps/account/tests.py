@@ -145,9 +145,15 @@ class DefaultRolesMigrationTests(APITestCase):
         # A typo in the list would silently leave a permission out.
         import importlib
 
-        later = importlib.import_module('apps.student.migrations.0005_branch_moves').ROLE_RIGHTS
+        later = {
+            'student': importlib.import_module('apps.student.migrations.0005_branch_moves').ROLE_RIGHTS,
+            'lead': importlib.import_module('apps.lead.migrations.0042_enrollment_agent').ROLE_RIGHTS,
+        }
         for name, models in _role_migration().DEFAULT_ROLES.items():
-            expected = {('student', codename) for codename in later.get(name, [])}
+            expected = {
+                (app_label, codename)
+                for app_label, rights in later.items() for codename in rights.get(name, [])
+            }
             for label, actions in models.items():
                 app_label, model = label.split('.')
                 expected |= {(app_label, f'{action}_{model}') for action in actions}

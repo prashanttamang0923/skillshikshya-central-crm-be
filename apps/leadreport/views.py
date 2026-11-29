@@ -4,7 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.global_config.permissions import ReadRights, can
-from apps.leadreport import services
+from apps.leadreport import agents as agent_reports, services
 
 
 def _no_money(request):
@@ -19,6 +19,8 @@ class ReportViewSet(ReadRights, viewsets.ViewSet):
         'who_owes': 'lead.view_payment',
         'due_in_month': 'lead.view_payment',
         'batch_profit': 'lead.view_payment',
+        'agents': 'lead.view_enrollment',
+        'agent': 'lead.view_enrollment',
     }
     permission_classes = [IsAuthenticated]
     pagination_class = None
@@ -29,7 +31,7 @@ class ReportViewSet(ReadRights, viewsets.ViewSet):
             'leads-by-branch', 'leads-by-campaign', 'leads-by-counselor',
             'lead-trend', 'revenue', 'enrollments', 'conversion',
             'counselor-performance', 'who-owes', 'due-in-month', 'batch-profit',
-            'enquiry-funnel',
+            'enquiry-funnel', 'agents',
         ]})
 
     @action(detail=False, methods=['get'])
@@ -109,3 +111,19 @@ class ReportViewSet(ReadRights, viewsets.ViewSet):
     def enquiry_funnel(self, request):
         return Response(services.enquiry_funnel_report(request))
 
+    def _agents_reply(self, request, data):
+        if 'error' in data:
+            return Response({'detail': data['error']}, status=data.get('status', 400))
+        if _no_money(request):
+            agent_reports.hide_money(data)
+        return Response(data)
+
+    @action(detail=False, methods=['get'])
+    def agents(self, request):
+        """Every agent: leads held, sales, money in, refunds and money owed."""
+        return self._agents_reply(request, agent_reports.agent_sales_report(request))
+
+    @action(detail=False, methods=['get'], url_path=r'agents/(?P<agent>\d+|none)')
+    def agent(self, request, agent=None):
+        """One agent's sales, refunds, leads and agent changes. 'none' = no agent."""
+        return self._agents_reply(request, agent_reports.agent_detail_report(request, agent))

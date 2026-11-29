@@ -287,6 +287,9 @@ class LeadDocumentFilter(django_filters.FilterSet):
 class GlobalEnrollmentFilter(django_filters.FilterSet):
     enrollment_date__gte = django_filters.DateFilter(field_name='enrollment_date', lookup_expr='gte')
     enrollment_date__lte = django_filters.DateFilter(field_name='enrollment_date', lookup_expr='lte')
+    # The sale day (Nepal date).
+    confirmed_on__gte = django_filters.DateFilter(field_name='confirmed_at', lookup_expr='date__gte')
+    confirmed_on__lte = django_filters.DateFilter(field_name='confirmed_at', lookup_expr='date__lte')
     # seated = in a batch now, paused = paused out of one, none = never placed or left.
     seat = django_filters.ChoiceFilter(
         choices=[('seated', 'Seated'), ('paused', 'Paused'), ('none', 'No seat')],
@@ -306,6 +309,7 @@ class GlobalEnrollmentFilter(django_filters.FilterSet):
             'status': ['exact', 'in'],
             'batch': ['exact'],
             'current_batch': ['exact'],
+            'sold_by': ['exact', 'isnull'],
         }
 
 
