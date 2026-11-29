@@ -1,4 +1,4 @@
-"""Settings saved from the CRM's Settings page (Cloud storage, Email).
+"""Settings saved from the CRM's Settings page (Cloud storage, Email, TidyCal).
 
 Each is one row (pk=1). While no row exists the CRM keeps using the values
 from the server's .env file; once an admin saves the page, the row wins.
@@ -80,6 +80,25 @@ class EmailSettings(SavedSettings):
     @password.setter
     def password(self, value):
         self.password_encrypted = encrypt(value)
+
+
+class TidyCalSettings(SavedSettings):
+    """TidyCal: the account whose bookings show on the Online counseling page."""
+
+    api_token_encrypted = models.TextField(blank=True)
+
+    class Meta:
+        db_table = 'global_tidycal_settings'
+        verbose_name = 'TidyCal settings'
+        verbose_name_plural = 'TidyCal settings'
+
+    @property
+    def api_token(self):
+        return decrypt(self.api_token_encrypted)
+
+    @api_token.setter
+    def api_token(self, value):
+        self.api_token_encrypted = encrypt(value)
 
 
 class OrganisationSettings(SavedSettings):

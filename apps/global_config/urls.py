@@ -2,6 +2,7 @@ from django.urls import path
 
 from apps.global_config.settings_views import (
     email_settings, organisation_settings, storage_settings, test_email, test_storage,
+    test_tidycal, tidycal_settings,
 )
 
 urlpatterns = [
@@ -9,5 +10,7 @@ urlpatterns = [
     path('settings/storage/test/', test_storage, name='settings-storage-test'),
     path('settings/email/', email_settings, name='settings-email'),
     path('settings/email/test/', test_email, name='settings-email-test'),
+    path('settings/tidycal/', tidycal_settings, name='settings-tidycal'),
+    path('settings/tidycal/test/', test_tidycal, name='settings-tidycal-test'),
     path('settings/organisation/', organisation_settings, name='settings-organisation'),
 ]
