@@ -274,7 +274,7 @@ class DueRowSerializer(serializers.Serializer):
 
 class EnrollmentSerializer(serializers.ModelSerializer):
     course_name = serializers.CharField(source='course.name', read_only=True)
-    lead_name = serializers.CharField(source='lead.full_name', read_only=True)
+    lead_name = serializers.CharField(source='lead.display_name', read_only=True)
     student_name = serializers.CharField(source='student.full_name', read_only=True)
     created_by_name = serializers.CharField(source='created_by.name', read_only=True)
     batch_name = serializers.CharField(source='batch.name', read_only=True)
@@ -580,7 +580,7 @@ class ReasonSerializer(serializers.Serializer):
 class LeadMinSerializer(serializers.ModelSerializer):
     class Meta:
         model = Lead
-        fields = ['id', 'reference_number', 'full_name', 'phone', 'status', 'priority', 'lead_score']
+        fields = ['id', 'reference_number', 'full_name', 'username', 'phone', 'status', 'priority', 'lead_score']
 
 
 class LeadListSerializer(serializers.ModelSerializer):
@@ -642,6 +642,9 @@ class LeadImportSerializer(serializers.Serializer):
         return {k: d[f'default_{k}'] for k in keys if d.get(f'default_{k}') is not None}
 
 
+ONE_OF_NAME_USERNAME_PHONE = 'Add a name, username or phone number.'
+
+
 class LeadSerializer(serializers.ModelSerializer):
     status_name = serializers.CharField(source='status.name', read_only=True)
     priority_name = serializers.CharField(source='priority.name', read_only=True)
@@ -676,9 +679,19 @@ class LeadSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        lead = self.instance
+        # Name and phone are optional, but a lead needs one of name, username and phone.
+        for key in ('full_name', 'username', 'phone'):
+            if isinstance(attrs.get(key), str):
+                attrs[key] = attrs[key].strip()
+        if not any(
+            attrs[key] if key in attrs else getattr(lead, key, None)
+            for key in ('full_name', 'username', 'phone')
+        ):
+            raise ValidationError(ONE_OF_NAME_USERNAME_PHONE)
+
         # The branch, as in the import: a branch user adds leads to their own
         # branch only, and only staff move a lead to another branch.
-        lead = self.instance
         branch_id = _walled_branch_id(self)
         if branch_id is not None:
             if lead is None:
@@ -798,7 +811,7 @@ class LeadCallSerializer(BranchSetOnCreate, serializers.ModelSerializer):
 
 
 class GlobalCallSerializer(serializers.ModelSerializer):
-    lead_name = serializers.CharField(source='lead.full_name', read_only=True)
+    lead_name = serializers.CharField(source='lead.display_name', read_only=True)
     lead_reference_number = serializers.CharField(
         source='lead.reference_number', read_only=True,
     )
@@ -901,7 +914,7 @@ class VoiceNoteSerializer(serializers.ModelSerializer):
 
 
 class GlobalFollowUpSerializer(serializers.ModelSerializer):
-    lead_name = serializers.CharField(source='lead.full_name', read_only=True)
+    lead_name = serializers.CharField(source='lead.display_name', read_only=True)
     lead_phone = serializers.CharField(source='lead.phone', read_only=True)
     assigned_to_name = serializers.CharField(source='assigned_to.name', read_only=True)
     branch_name = serializers.CharField(source='branch.name', read_only=True)
@@ -931,7 +944,7 @@ class GlobalFollowUpSerializer(serializers.ModelSerializer):
 
 
 class GlobalEnrollmentSerializer(serializers.ModelSerializer):
-    lead_name = serializers.CharField(source='lead.full_name', read_only=True)
+    lead_name = serializers.CharField(source='lead.display_name', read_only=True)
     student_name = serializers.CharField(source='student.full_name', read_only=True)
     course_name = serializers.CharField(source='course.name', read_only=True)
     branch_name = serializers.CharField(source='branch.name', read_only=True)
@@ -977,7 +990,7 @@ class GlobalEnrollmentSerializer(serializers.ModelSerializer):
 
 class GlobalPaymentSerializer(serializers.ModelSerializer):
     lead = serializers.IntegerField(source='enrollment.lead_id', read_only=True)
-    lead_name = serializers.CharField(source='enrollment.lead.full_name', read_only=True)
+    lead_name = serializers.CharField(source='enrollment.lead.display_name', read_only=True)
     course_name = serializers.CharField(source='enrollment.course.name', read_only=True)
     received_by_name = serializers.CharField(source='received_by.name', read_only=True)
     branch_name = serializers.CharField(source='branch.name', read_only=True)
@@ -1033,7 +1046,7 @@ class TeamsLicenceSerializer(serializers.ModelSerializer):
 
     def get_name(self, obj):
         e = obj.enrollment
-        return e.student.full_name if e.student_id else e.lead.full_name
+        return e.student.full_name if e.student_id else e.lead.display_name
 
     def get_state(self, obj):
         from apps.lead.teams import STATE_LABELS, licence_state

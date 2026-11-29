@@ -565,8 +565,9 @@ class BadInputTests(FlowTestCase):
     def test_new_lead_refuses_missing_and_bad_fields(self):
         self._as(self._user('Counselor'))
         for field, body in [
-            ('full_name', {'phone': self._phone()}),
+            ('non_field_errors', {'email': 'a@example.com'}),
             ('full_name', {'full_name': 'x' * 256}),
+            ('username', {'username': 'x' * 151}),
             ('email', {'full_name': 'A', 'email': 'not-an-email'}),
             ('phone', {'full_name': 'A', 'phone': '9' * 21}),
             ('primary_course', {'full_name': 'A', 'primary_course': 999999}),

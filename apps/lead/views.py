@@ -187,7 +187,7 @@ class LeadViewSet(ReadRights, viewsets.ModelViewSet):
     pagination_class = CustomPagination
     filterset_class = LeadFilter
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter, LeadBranchFilterBackend]
-    search_fields = ['full_name', 'phone', 'email', 'notes', 'reference_number']
+    search_fields = ['full_name', 'username', 'phone', 'email', 'notes', 'reference_number']
     ordering_fields = [
         'id', 'reference_number', 'full_name', 'lead_score', 'expected_revenue',
         'created_at', 'updated_at', 'last_contact_at', 'next_followup_at',

@@ -102,3 +102,19 @@ class OrganisationSettingsSerializer(serializers.Serializer):
     pan_number = serializers.CharField(max_length=50, required=False, allow_blank=True)
     logo_url = serializers.URLField(max_length=500, required=False, allow_blank=True)
     receipt_note = serializers.CharField(max_length=2000, required=False, allow_blank=True)
+
+
+class TidyCalSettingsSerializer(serializers.Serializer):
+    """The TidyCal personal access token. Blank keeps the one in use."""
+
+    api_token = serializers.CharField(
+        max_length=4000, required=False, allow_blank=True, write_only=True, trim_whitespace=True,
+    )
+
+    def validate_api_token(self, value):
+        value = value.strip()
+        if value.lower().startswith('bearer '):
+            value = value[7:].strip()
+        if value and (len(value) < 16 or any(c.isspace() for c in value)):
+            raise serializers.ValidationError("This doesn't look like a TidyCal token.")
+        return value

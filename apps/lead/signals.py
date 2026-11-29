@@ -43,7 +43,7 @@ def notify_counselor_assignment(sender, instance, created, **kwargs):
     Notification.objects.create(
         recipient=instance.assigned_counselor,
         title='New Lead Assigned',
-        message=f'Lead {instance.reference_number} ({instance.full_name}) has been assigned to you.',
+        message=f'Lead {instance.reference_number} ({instance.display_name}) has been assigned to you.',
         link=f'/leads/{instance.pk}',
     )
     lead_assigned(instance, user=user)

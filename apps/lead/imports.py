@@ -89,7 +89,7 @@ REQUIRED = ('full_name', 'phone')
 LABEL = {c.key: c.label for c in IMPORT_COLUMNS}
 
 EXPORT_HEADERS = (
-    'Reference', 'Full name', 'Phone', 'Second phone', 'Email', 'Source',
+    'Reference', 'Full name', 'Username', 'Phone', 'Second phone', 'Email', 'Source',
     'Campaign', 'Status', 'Priority', 'Course', 'Other courses', 'Branch', 'Counselor',
     'Province', 'City', 'Address', 'Landmark', 'Heard from', 'Expected revenue', 'Tags',
     'Notes', 'Lead score', 'Next follow-up', 'Last contact', 'Enrollments', 'Created by',
@@ -566,7 +566,7 @@ def _tell_counselors(leads, *, user):
             Notification.objects.create(
                 recipient=counselor,
                 title='New Lead Assigned',
-                message=f'Lead {lead.reference_number} ({lead.full_name}) has been assigned to you.',
+                message=f'Lead {lead.reference_number} ({lead.display_name}) has been assigned to you.',
                 link=f'/leads/{lead.pk}',
             )
             lead_assigned(lead, user=user)
@@ -678,6 +678,7 @@ def export_rows(leads, *, branch_id=None):
         yield [
             lead.reference_number,
             lead.full_name,
+            lead.username or '',
             lead.phone or '',
             lead.secondary_phone or '',
             lead.email or '',

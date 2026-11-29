@@ -273,6 +273,10 @@ REST_FRAMEWORK = {
 # X-Intake-Token header. Unset: the intake only works while DEBUG is on.
 LEAD_INTAKE_TOKEN = os.environ.get('LEAD_INTAKE_TOKEN', '')
 
+# TidyCal personal access token for the Online counseling page. The token saved
+# on Settings › TidyCal wins over this one.
+TIDYCAL_API_TOKEN = os.environ.get('TIDYCAL_API_TOKEN', '')
+
 
 # SimpleJWT
 # https://django-rest-framework-simplejwt.readthedocs.io/

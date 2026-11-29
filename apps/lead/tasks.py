@@ -37,7 +37,7 @@ def send_followup_reminders_task():
             recipient=user,
             title='Follow-up Reminder',
             message=(
-                f'Follow-up for {fup.lead.full_name} '
+                f'Follow-up for {fup.lead.display_name} '
                 f'({fup.lead.reference_number}) is scheduled at '
                 f'{fup.scheduled_at.astimezone(NEPAL_TZ).strftime("%Y-%m-%d %H:%M")} (Nepal Time).'
             ),
@@ -50,11 +50,11 @@ def send_followup_reminders_task():
             local_scheduled = fup.scheduled_at.astimezone(NEPAL_TZ).strftime('%Y-%m-%d %H:%M')
             html_message, _ = render_email('lead/emails/followup_reminder_email.html', {
                 'user_name': user.name,
-                'lead_name': fup.lead.full_name,
+                'lead_name': fup.lead.display_name,
                 'scheduled_at': local_scheduled,
                 'lead_url': lead_url,
                 'rows': [
-                    ('Lead', fup.lead.full_name),
+                    ('Lead', fup.lead.display_name),
                     ('Reference', fup.lead.reference_number),
                     ('Phone', fup.lead.phone),
                     ('When', f'{local_scheduled} (Nepal time)'),
@@ -63,7 +63,7 @@ def send_followup_reminders_task():
             })
             send_mail(
                 'Follow-up Reminder - Skill Shikshya CRM',
-                f'Reminder: Follow-up with {fup.lead.full_name} ({fup.lead.reference_number}) at {fup.scheduled_at}.',
+                f'Reminder: Follow-up with {fup.lead.display_name} ({fup.lead.reference_number}) at {fup.scheduled_at}.',
                 settings.DEFAULT_FROM_EMAIL,
                 [user.email],
                 html_message=html_message,

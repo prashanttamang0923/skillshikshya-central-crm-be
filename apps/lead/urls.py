@@ -1,5 +1,8 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
+from apps.lead.counseling_views import (
+    counseling_booking_types, counseling_bookings, counseling_summary,
+)
 from apps.lead.views import (
     LearningModeViewSet, InstitutionViewSet,
     ProvinceViewSet, CityViewSet,
@@ -49,6 +52,10 @@ enrollment_router.register(r'adjustments', AdjustmentViewSet, basename='enrollme
 enrollment_router.register(r'reminders', EnrollmentReminderViewSet, basename='enrollment-reminder')
 
 urlpatterns = [
+    path('online-counseling/', counseling_summary, name='online-counseling'),
+    path('online-counseling/bookings/', counseling_bookings, name='online-counseling-bookings'),
+    path('online-counseling/booking-types/', counseling_booking_types,
+         name='online-counseling-booking-types'),
     path('', include(router.urls)),
     path('leads/<int:lead_pk>/', include(lead_router.urls)),
     path('leads/<int:lead_pk>/enrollments/<int:enrollment_pk>/', include(enrollment_router.urls)),

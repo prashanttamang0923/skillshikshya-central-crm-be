@@ -393,7 +393,7 @@ def batch_students(batch):
         return {
             'enrollment': e.id,
             'lead': e.lead_id,
-            'name': e.student.full_name if e.student_id else e.lead.full_name,
+            'name': e.student.full_name if e.student_id else e.lead.display_name,
             'phone': e.lead.phone,
             'student_id': e.student.student_id if e.student_id else None,
             'status': e.status,
@@ -644,11 +644,16 @@ def confirm_enrollment(enrollment, *, user, due_dates=None, first_payment=None):
     so a refused confirm keeps no payment either.
 
     due_dates is a list of {'due_on', 'amount'} that adds up to the agreed
-    amount. Without it, the whole amount is due on the confirm day.
+    amount, or to what is left after the payments and discounts so far (the
+    first payment included). In the second case the part already covered is
+    added as a first due date, so the plan still adds up to the agreed amount.
+    Without due_dates, the whole amount is due on the confirm day.
     """
     enrollment = _lock(enrollment)
     if enrollment.status != Enrollment.Status.PENDING:
         raise ActionRefused('Only a pending enrollment can be confirmed.')
+    if not enrollment.student_id and not (enrollment.lead.full_name or '').strip():
+        raise ActionRefused("Add the lead's full name before confirming.")
     payment = None
     if first_payment:
         refusal = payment_refusal(enrollment, first_payment['amount'])
@@ -667,7 +672,7 @@ def confirm_enrollment(enrollment, *, user, due_dates=None, first_payment=None):
     if to_pay > 0 and net_paid(enrollment) <= 0:
         raise ActionRefused('Record a payment first. An enrollment is confirmed once something is paid.')
     if due_dates:
-        due_dates = _clean_parts(enrollment, due_dates)
+        due_dates = _confirm_parts(enrollment, due_dates)
     elif enrollment.agreed_amount > 0:
         due_dates = [{'due_on': timezone.localdate(), 'amount': enrollment.agreed_amount}]
     lead = Lead._base_manager.select_for_update().get(pk=enrollment.lead_id)
@@ -900,6 +905,36 @@ def _clean_parts(enrollment, parts):
             f'{enrollment.agreed_amount}.'
         )
     return sorted(parts, key=lambda p: p['due_on'])
+
+
+def _confirm_parts(enrollment, parts):
+    """Due dates at confirm: for the agreed amount, or only for what is left to pay.
+
+    What is already covered (payments less refunds, discounts and write-offs)
+    becomes the first part, due on the confirm day or the earliest date
+    given, so it shows as paid and the plan adds up to the agreed amount.
+    """
+    if not parts:
+        raise ActionRefused('Add at least one due date.')
+    total = sum((Decimal(p['amount']) for p in parts), Decimal('0'))
+    if total == enrollment.agreed_amount:
+        return _clean_parts(enrollment, parts)
+    totals = enrollment.adjustment_totals()
+    covered = (
+        net_paid(enrollment)
+        + totals[Adjustment.Kind.DISCOUNT]
+        + totals[Adjustment.Kind.WRITE_OFF]
+    )
+    covered = min(max(covered, Decimal('0')), enrollment.agreed_amount)
+    left = enrollment.agreed_amount - covered
+    if covered <= 0 or total != left:
+        raise ActionRefused(
+            f'The due dates add up to {total}, but {left} is left to pay '
+            f'of the agreed {enrollment.agreed_amount}.'
+        )
+    parts = sorted(parts, key=lambda p: p['due_on'])
+    first_day = min(timezone.localdate(), parts[0]['due_on'])
+    return [{'due_on': first_day, 'amount': covered}, *parts]
 
 
 def _parts_json(parts):

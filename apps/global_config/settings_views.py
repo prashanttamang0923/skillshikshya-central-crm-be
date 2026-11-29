@@ -1,4 +1,4 @@
-"""Settings page: Cloud storage (R2), Email (SMTP) and Organisation. Admins only.
+"""Settings page: Cloud storage (R2), Email (SMTP), TidyCal and Organisation. Admins only.
 
 GET shows the values in use now (saved on this page, else from .env). Secrets
 are never sent back, only whether one is set. PUT saves the whole form; a blank
@@ -15,11 +15,14 @@ from rest_framework.response import Response
 from apps.global_config.integrations import (
     email_config, r2_config, run_r2_test, send_test_email,
 )
-from apps.global_config.models import EmailSettings, OrganisationSettings, StorageSettings
+from apps.global_config.models import (
+    EmailSettings, OrganisationSettings, StorageSettings, TidyCalSettings,
+)
 from apps.global_config.serializers.saved_settings import (
     EmailSettingsSerializer, EmailTestSerializer, OrganisationSettingsSerializer,
-    StorageSettingsSerializer, StorageTestSerializer,
+    StorageSettingsSerializer, StorageTestSerializer, TidyCalSettingsSerializer,
 )
+from apps.global_config.tidycal import TidyCalError, account, run_tidycal_test, tidycal_config
 
 
 def _person(user):
@@ -179,3 +182,59 @@ def organisation_settings(request):
     row.updated_by = request.user
     row.save()
     return Response(_organisation_payload())
+
+
+def _tidycal_payload():
+    cfg = tidycal_config()
+    connected, error = None, ''
+    if cfg.ready:
+        try:
+            connected = account(cfg)
+        except TidyCalError as exc:
+            error = exc.message
+    return {
+        'source': cfg.source,
+        'ready': cfg.ready,
+        'token_set': cfg.ready,
+        'token_hint': cfg.token_hint,
+        'account': connected,
+        'account_error': error,
+        **_saved_meta(TidyCalSettings),
+    }
+
+
+@api_view(['GET', 'PUT', 'DELETE'])
+@permission_classes([IsAdminUser])
+def tidycal_settings(request):
+    """The TidyCal token. PUT saves it (blank keeps the one in use); DELETE removes it."""
+    if request.method == 'GET':
+        return Response(_tidycal_payload())
+
+    row = TidyCalSettings.load() or TidyCalSettings()
+    if request.method == 'DELETE':
+        row.api_token = ''
+    else:
+        serializer = TidyCalSettingsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        token = serializer.validated_data.get('api_token') or tidycal_config().api_token
+        if not token:
+            return Response(
+                {'api_token': ['Enter the API token.']}, status=status.HTTP_400_BAD_REQUEST,
+            )
+        row.api_token = token
+    row.updated_by = request.user
+    row.save()
+    return Response(_tidycal_payload())
+
+
+@api_view(['POST'])
+@permission_classes([IsAdminUser])
+def test_tidycal(request):
+    """Try the token as typed (or the one in use) without saving it."""
+    serializer = TidyCalSettingsSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    current = tidycal_config()
+    cfg = replace(current, api_token=serializer.validated_data.get('api_token') or current.api_token)
+    if not cfg.ready:
+        return Response({'detail': 'Enter the API token.'}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(run_tidycal_test(cfg))
