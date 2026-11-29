@@ -47,7 +47,7 @@ ENROLLMENT_REASONS = {
 
 def _name(enrollment):
     student = enrollment.student
-    return student.full_name if student else enrollment.lead.full_name
+    return student.full_name if student else enrollment.lead.display_name
 
 
 def open_licences():

@@ -57,7 +57,7 @@ def recipient(enrollment):
 
 
 def _name(enrollment):
-    return enrollment.student.full_name if enrollment.student else enrollment.lead.full_name
+    return enrollment.student.full_name if enrollment.student else enrollment.lead.display_name
 
 
 def _invoice_cc():
@@ -112,7 +112,7 @@ def lead_assigned(lead, *, user=None):
     return queue_email(
         EmailLog.Kind.LEAD_ASSIGNED,
         to=counselor.email,
-        subject=f'New lead assigned: {lead.full_name}',
+        subject=f'New lead assigned: {lead.display_name}',
         template='lead/emails/lead_assigned.html',
         context={
             'counselor_name': counselor.name or counselor.email,
@@ -120,7 +120,7 @@ def lead_assigned(lead, *, user=None):
             'lead_url': f'{_frontend()}/leads/{lead.pk}',
             'assigned_by': (user.name or user.email) if user else '',
             'rows': [
-                ('Name', lead.full_name),
+                ('Name', lead.display_name),
                 ('Reference', lead.reference_number),
                 ('Phone', lead.phone),
                 ('Email', lead.email),
@@ -149,7 +149,7 @@ def leads_assigned(counselor, leads, *, user=None):
             'count': len(leads),
             'leads': [
                 {
-                    'name': lead.full_name,
+                    'name': lead.display_name,
                     'phone': lead.phone or '',
                     'course': lead.primary_course.name if lead.primary_course_id else '',
                     'url': f'{_frontend()}/leads/{lead.pk}',

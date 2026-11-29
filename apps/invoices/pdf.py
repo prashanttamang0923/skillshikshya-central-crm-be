@@ -121,7 +121,7 @@ def document_context(invoice):
         'issued_on': invoice.created_at.astimezone(NEPAL).strftime('%-d %b %Y'),
         'branch': branch,
         'bill_to': {
-            'name': student.full_name if student else lead.full_name,
+            'name': student.full_name if student else lead.display_name,
             'student_id': student.student_id if student else '',
             'phone': (student.phone if student else lead.phone) or '',
             'email': (student.email if student else lead.email) or '',

@@ -55,7 +55,7 @@ def add_enquiry(lead, *, course=None, course_name=None, user=None, source=None, 
     of the user taking the enquiry, else the lead's.
     """
     if course is not None and open_enquiry_for(lead, course):
-        raise ActionRefused(f'{lead.full_name} already has an open enquiry for {course.name}.')
+        raise ActionRefused(f'{lead.display_name} already has an open enquiry for {course.name}.')
     return LeadCourseInterest.objects.create(
         lead=lead,
         course=course,

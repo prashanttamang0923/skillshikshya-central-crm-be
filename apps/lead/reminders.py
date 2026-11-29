@@ -160,7 +160,7 @@ def _send_email(enrollment, items):
         return
 
     worst = min((item['step'] for item in items), key=STEP_ORDER.index)
-    name = enrollment.student.full_name if enrollment.student else enrollment.lead.full_name
+    name = enrollment.student.full_name if enrollment.student else enrollment.lead.display_name
     lines = [_line(item) for item in items]
     context = {
         'name': name,

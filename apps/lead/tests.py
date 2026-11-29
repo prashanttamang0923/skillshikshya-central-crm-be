@@ -4441,7 +4441,8 @@ class LeadImportExportTests(APITestCase):
         sheet = load_workbook(BytesIO(response.content)).active
         self.assertEqual(sheet['A1'].value, 'Reference')
         self.assertEqual(sheet['B2'].value, 'Old Lead')
-        self.assertEqual(sheet['C2'].value, '+977 980-111-2222')
+        self.assertEqual(sheet['C1'].value, 'Username')
+        self.assertEqual(sheet['D2'].value, '+977 980-111-2222')
 
 
 class IntakeGuardTests(APITestCase):

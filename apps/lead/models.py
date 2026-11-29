@@ -184,7 +184,9 @@ class LeadTag(models.Model):
 
 
 class Lead(models.Model):
-    full_name = models.CharField(max_length=255)
+    # A lead needs at least one of name, username and phone (LeadSerializer.validate).
+    full_name = models.CharField(max_length=255, blank=True, default='')
+    username = models.CharField(max_length=150, null=True, blank=True)
     phone = models.CharField(max_length=20, null=True, blank=True)
     secondary_phone = models.CharField(max_length=20, null=True, blank=True)
     email = models.EmailField(null=True, blank=True)
@@ -271,7 +273,12 @@ class Lead(models.Model):
         ]
 
     def __str__(self):
-        return f'{self.reference_number} - {self.full_name} ({self.phone})'
+        return f'{self.reference_number} - {self.display_name}'
+
+    @property
+    def display_name(self):
+        """The name to show: the full name, else the username, phone or reference number."""
+        return self.full_name or self.username or self.phone or self.reference_number
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -518,7 +525,7 @@ class LeadCourseInterest(models.Model):
         return self.course_name or self.about or ''
 
     def __str__(self):
-        return f'{self.lead.full_name} → {self.label or "?"}'
+        return f'{self.lead.display_name} → {self.label or "?"}'
 
 
 class EnquiryStageChange(models.Model):
@@ -1260,7 +1267,7 @@ class FollowUp(models.Model):
         ordering = ['-scheduled_at']
 
     def __str__(self):
-        return f'FollowUp for {self.lead.full_name} at {self.scheduled_at}'
+        return f'FollowUp for {self.lead.display_name} at {self.scheduled_at}'
 
     # Every save or delete updates the lead's next follow-up and last
     # contacted dates, whichever page, job or admin screen made the change.
@@ -1408,7 +1415,7 @@ class LeadDocument(models.Model):
         ordering = ['-uploaded_at']
 
     def __str__(self):
-        return f'{self.document_type} - {self.lead.full_name}'
+        return f'{self.document_type} - {self.lead.display_name}'
 
 
 class VoiceNote(models.Model):
@@ -1444,7 +1451,7 @@ class VoiceNote(models.Model):
         ordering = ['-created_at']
 
     def __str__(self):
-        return f'Voice note {self.pk} - {self.lead.full_name}'
+        return f'Voice note {self.pk} - {self.lead.display_name}'
 
 
 class Notification(models.Model):
