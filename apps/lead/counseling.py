@@ -34,6 +34,15 @@ TEAM_PAGE_SIZE = 50
 TEAM_PAGE = re.compile(r'^(https://tidycal\.com/team/[^/]+)/')
 
 
+def _text(value):
+    """TidyCal answers are text, numbers or lists of text; contact fields may be null."""
+    if value is None:
+        return ''
+    if isinstance(value, (list, tuple)):
+        return ', '.join(t for t in (_text(v) for v in value) if t)
+    return str(value).strip()
+
+
 def _iso(moment):
     return moment.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
@@ -153,11 +162,8 @@ def _types_if_needed(cfg, bookings):
 
 def _lead_finder(request, bookings):
     """A function booking -> lead dict or None, for leads this user can see."""
-    emails = {
-        (b.get('contact') or {}).get('email', '').strip().lower()
-        for b in bookings
-    } - {''}
-    phones = [(b.get('contact') or {}).get('phone_number') or '' for b in bookings]
+    emails = {_text((b.get('contact') or {}).get('email')).lower() for b in bookings} - {''}
+    phones = [_text((b.get('contact') or {}).get('phone_number')) for b in bookings]
     visible = LeadBranchFilterBackend().filter_queryset(
         request, Lead.objects.filter(is_deleted=False), view=None,
     )
@@ -182,9 +188,9 @@ def _lead_finder(request, bookings):
 
     def find(booking):
         contact = booking.get('contact') or {}
-        lead = by_email.get((contact.get('email') or '').strip().lower())
+        lead = by_email.get(_text(contact.get('email')).lower())
         if lead is None:
-            key = phone_key(contact.get('phone_number') or '')
+            key = phone_key(_text(contact.get('phone_number')))
             lead = by_phone.get(key) if len(key) >= MIN_DIGITS else None
         if lead is None:
             return None
@@ -211,14 +217,14 @@ def _row(booking, types, find_lead, now):
         'duration_minutes': round((ends - starts).total_seconds() / 60) if starts and ends else None,
         'timezone': booking.get('timezone') or '',
         'booking_type': booking_type_row(kind) if kind else None,
-        'name': (contact.get('name') or '').strip(),
-        'email': (contact.get('email') or '').strip(),
-        'phone': (contact.get('phone_number') or '').strip(),
+        'name': _text(contact.get('name')),
+        'email': _text(contact.get('email')),
+        'phone': _text(contact.get('phone_number')),
         'meeting_url': booking.get('meeting_url') or '',
         'questions': [
-            {'question': q.get('question') or '', 'answer': q.get('answer') or ''}
+            {'question': _text(q.get('question')), 'answer': _text(q.get('answer'))}
             for q in booking.get('questions') or []
-            if (q.get('answer') or '').strip()
+            if _text(q.get('answer'))
         ],
         'hosts': [h.get('name') for h in booking.get('hosts') or [] if h.get('name')],
         'cancelled_at': booking.get('cancelled_at'),
