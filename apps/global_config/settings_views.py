@@ -5,8 +5,10 @@ are never sent back, only whether one is set. PUT saves the whole form; a blank
 secret keeps the one in use. The test endpoints use the form as sent, without
 saving it, so a change can be tried before it goes live.
 """
+import logging
 from dataclasses import replace
 
+from django.conf import settings
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAdminUser
@@ -23,8 +25,10 @@ from apps.global_config.serializers.saved_settings import (
     StorageSettingsSerializer, StorageTestSerializer, TidyCalSettingsSerializer,
 )
 from apps.global_config.tidycal import (
-    TidyCalError, account, run_tidycal_test, teams, tidycal_config,
+    TidyCalError, account, run_tidycal_test, teams, tidycal_config, tidycal_delete, tidycal_post,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _person(user):
@@ -204,8 +208,33 @@ def _tidycal_payload():
         'account_error': error,
         'team': {'id': cfg.team_id, 'name': cfg.team_name} if cfg.team_id else None,
         'teams': team_list,
+        'live_updates': cfg.live_updates,
         **_saved_meta(TidyCalSettings),
     }
+
+
+# What TidyCal's webhook posts about: anything that changes the bookings list.
+WEBHOOK_EVENTS = ['booking.created', 'booking.cancelled', 'booking.rescheduled', 'booking.approved']
+
+
+def tidycal_webhook_url():
+    return settings.FRONTEND_URL.rstrip('/') + '/api/public/tidycal-webhook/'
+
+
+def _forget_webhook(row, cfg):
+    """Delete the row's TidyCal webhook, if any, and forget it. Returns an error message, or ''.
+
+    One TidyCal no longer has (404) counts as deleted.
+    """
+    if row.webhook_id and cfg.ready:
+        try:
+            tidycal_delete(cfg, f'/webhooks/{row.webhook_id}')
+        except TidyCalError as exc:
+            if exc.status != 404:
+                return exc.message
+    row.webhook_id = None
+    row.webhook_secret = ''
+    return ''
 
 
 def _pick_team(row, cfg, team_id):
@@ -236,6 +265,7 @@ def tidycal_settings(request):
 
     row = TidyCalSettings.load() or TidyCalSettings()
     if request.method == 'DELETE':
+        _drop_webhook_quietly(row, tidycal_config())
         row.api_token = ''
         row.team_id, row.team_name = None, ''
     else:
@@ -247,13 +277,70 @@ def tidycal_settings(request):
             return Response(
                 {'api_token': ['Enter the API token.']}, status=status.HTTP_400_BAD_REQUEST,
             )
+        team_before = row.team_id
         if 'team_id' in serializer.validated_data:
             problem = _pick_team(row, replace(current, api_token=token), serializer.validated_data['team_id'])
             if problem:
                 return Response({'team_id': [problem]}, status=status.HTTP_400_BAD_REQUEST)
         elif token != current.api_token:
             row.team_id, row.team_name = None, ''
+        if token != current.api_token or row.team_id != team_before:
+            # The webhook belongs to the old account or team: live updates go off.
+            _drop_webhook_quietly(row, current)
         row.api_token = token
+    row.updated_by = request.user
+    row.save()
+    return Response(_tidycal_payload())
+
+
+def _drop_webhook_quietly(row, cfg):
+    problem = _forget_webhook(row, cfg)
+    if problem:
+        logger.warning('Could not delete the TidyCal webhook: %s', problem)
+        row.webhook_id = None
+        row.webhook_secret = ''
+
+
+@api_view(['POST', 'DELETE'])
+@permission_classes([IsAdminUser])
+def tidycal_live_updates(request):
+    """Live updates: POST adds a TidyCal webhook for booking changes, DELETE removes it.
+
+    TidyCal posts to /api/public/tidycal-webhook/ (on FRONTEND_URL, which must
+    be https) and shows the webhook's secret only now, so it is saved, encrypted.
+    """
+    row = TidyCalSettings.load()
+    cfg = tidycal_config()
+    if row is None or not cfg.ready:
+        return Response(
+            {'detail': 'Save the API token on this page first.'}, status=status.HTTP_400_BAD_REQUEST,
+        )
+    if request.method == 'DELETE':
+        problem = _forget_webhook(row, cfg)
+        if problem:
+            return Response({'detail': problem}, status=status.HTTP_502_BAD_GATEWAY)
+    elif not row.webhook_id:
+        url = tidycal_webhook_url()
+        if not url.startswith('https://'):
+            return Response(
+                {'detail': f'Live updates need the CRM on an https address, not {url}.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        body = {'url': url, 'events': WEBHOOK_EVENTS, 'description': 'SkillShikshya CRM: Online counseling'}
+        if cfg.team_id:
+            body['team_id'] = cfg.team_id
+        try:
+            made = tidycal_post(cfg, '/webhooks', body)
+        except TidyCalError as exc:
+            return Response({'detail': exc.message}, status=status.HTTP_502_BAD_GATEWAY)
+        if isinstance(made.get('data'), dict):
+            made = made['data']
+        if not made.get('id') or not made.get('secret'):
+            return Response(
+                {'detail': "TidyCal didn't send the webhook's secret."}, status=status.HTTP_502_BAD_GATEWAY,
+            )
+        row.webhook_id = made['id']
+        row.webhook_secret = made['secret']
     row.updated_by = request.user
     row.save()
     return Response(_tidycal_payload())

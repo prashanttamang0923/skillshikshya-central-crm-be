@@ -85,12 +85,16 @@ class EmailSettings(SavedSettings):
 class TidyCalSettings(SavedSettings):
     """TidyCal: the account whose bookings show on the Online counseling page.
 
-    With a team set, the page shows only that team's bookings.
+    With a team set, the page shows only that team's bookings. With live
+    updates on, webhook_id is the TidyCal webhook that tells the CRM when a
+    booking changes, and the secret checks its posts.
     """
 
     api_token_encrypted = models.TextField(blank=True)
     team_id = models.PositiveIntegerField(null=True, blank=True)
     team_name = models.CharField(max_length=255, blank=True)
+    webhook_id = models.PositiveBigIntegerField(null=True, blank=True)
+    webhook_secret_encrypted = models.TextField(blank=True)
 
     class Meta:
         db_table = 'global_tidycal_settings'
@@ -104,6 +108,14 @@ class TidyCalSettings(SavedSettings):
     @api_token.setter
     def api_token(self, value):
         self.api_token_encrypted = encrypt(value)
+
+    @property
+    def webhook_secret(self):
+        return decrypt(self.webhook_secret_encrypted)
+
+    @webhook_secret.setter
+    def webhook_secret(self, value):
+        self.webhook_secret_encrypted = encrypt(value)
 
 
 class OrganisationSettings(SavedSettings):

@@ -14,6 +14,8 @@ x-app: &app
     DB_PORT: "5432"
     CELERY_BROKER_URL: redis://redis:6379/0
     CELERY_RESULT_BACKEND: redis://redis:6379/0
+    # Shared cache for all web workers and Celery; db 1 keeps it apart from Celery's.
+    CACHE_URL: redis://redis:6379/1
     # Requests reach Django through the frontend's nginx.
     NUM_PROXIES: "1"
   volumes:

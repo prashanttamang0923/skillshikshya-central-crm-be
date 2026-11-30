@@ -130,3 +130,18 @@ def sweep_voice_note_files_task():
     if queued:
         logger.info('Voice note sweep: queued %s local recordings to move to R2', queued)
     return result.summary()
+
+
+@shared_task(ignore_result=True)
+def refresh_counseling_bookings():
+    """Read the TidyCal bookings into the cache after a webhook, so the next page visit is quick."""
+    from apps.global_config.tidycal import TidyCalError, tidycal_config
+    from apps.lead import counseling
+
+    cfg = tidycal_config()
+    if not cfg.ready:
+        return
+    try:
+        counseling.snapshot(cfg)
+    except TidyCalError as exc:
+        logger.warning('Could not read the TidyCal bookings: %s', exc.message)
