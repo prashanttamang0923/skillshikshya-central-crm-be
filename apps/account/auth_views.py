@@ -1,5 +1,8 @@
 from django.conf import settings
+from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
@@ -19,9 +22,11 @@ from apps.account.serializers.auth_serializers import (
     BranchCheckedRefreshSerializer, CustomTokenObtainPairSerializer,
 )
 from apps.account.serializers.user_serializer import UserSerializer, UserMiniSerializer
-from apps.account.tasks import send_password_changed_email_task, send_reset_link_email_task
-from apps.account.tokens import set_auth_cookies, sign_out_everywhere
-from apps.global_config.permissions import IsStaffOrHasPermission
+from apps.account.tasks import (
+    send_invite_email_task, send_password_changed_email_task, send_reset_link_email_task,
+)
+from apps.account.tokens import invite_tokens, set_auth_cookies, sign_out_everywhere
+from apps.global_config.permissions import IsStaffOrHasPermission, PublicReads
 from apps.global_config.throttles import LoginThrottle, PasswordResetThrottle
 
 
@@ -30,17 +35,62 @@ class RegisterView(APIView):
     queryset = User.objects.none()
 
     def post(self, request):
-        """Add a user. The person adding stays signed in as themselves."""
+        """Add a user and email them an invite. The person adding stays signed in as themselves."""
         serializer = UserSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
+        inviter = request.user.name
+        transaction.on_commit(lambda: send_invite_email_task.delay(user.pk, inviter))
         return Response(
             {
-                'message': 'Registration successful',
+                'message': f'Invite sent to {user.email}.',
                 'user': UserSerializer(user).data,
             },
             status=status.HTTP_201_CREATED,
         )
+
+
+INVITE_GONE = 'This invite link is invalid or has expired. Ask an admin to send a new one.'
+
+
+def _invited(uid, token):
+    """The user an invite link is for, or None when it doesn't work (any more)."""
+    try:
+        user = User.objects.get(pk=force_str(urlsafe_base64_decode(uid or '')), email_verified=False)
+    except (TypeError, ValueError, OverflowError, User.DoesNotExist):
+        return None
+    return user if invite_tokens.check_token(user, token or '') else None
+
+
+class AcceptInviteView(APIView):
+    """The page an invite links to: GET shows who it's for, POST sets the password.
+
+    Setting it confirms the email; only then can the user sign in.
+    """
+    permission_classes = [PublicReads]
+    authentication_classes = []
+
+    def get(self, request):
+        user = _invited(request.query_params.get('uid'), request.query_params.get('token'))
+        if user is None:
+            return Response({'detail': INVITE_GONE}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'name': user.name, 'email': user.email})
+
+    def post(self, request):
+        user = _invited(request.data.get('uid'), request.data.get('token'))
+        if user is None:
+            return Response({'detail': INVITE_GONE}, status=status.HTTP_400_BAD_REQUEST)
+        new_password = request.data.get('new_password') or ''
+        if new_password != (request.data.get('confirm_new_password') or ''):
+            return Response({'detail': 'The passwords do not match.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            validate_password(new_password, user)
+        except ValidationError as e:
+            return Response({'detail': ' '.join(e.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        user.set_password(new_password)
+        user.email_verified = True
+        user.save(update_fields=['password', 'email_verified', 'updated_at'])
+        return Response({'detail': 'Your email is confirmed. Sign in with your new password.', 'email': user.email})
 
 
 class CookieTokenObtainPairView(TokenObtainPairView):
@@ -219,6 +269,7 @@ class ResetPasswordView(APIView):
             )
 
         user.set_password(new_password)
+        user.email_verified = True  # the reset link reached them, so the email is theirs
         user.save()
         sign_out_everywhere(user)
         send_password_changed_email_task.delay(user.email, user.name)

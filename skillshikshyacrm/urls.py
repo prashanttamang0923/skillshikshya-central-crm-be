@@ -8,6 +8,7 @@ from apps.account.auth_views import (
     ChangePasswordView,
     ForgotPasswordView,
     ResetPasswordView,
+    AcceptInviteView,
 )
 from apps.global_config.views import upload_file, serve_file
 from apps.lead.counseling_views import tidycal_webhook
@@ -22,6 +23,7 @@ urlpatterns = [
     path('api/auth/change-password/', ChangePasswordView.as_view(), name='auth_change_password'),
     path('api/auth/forgot-password/', ForgotPasswordView.as_view(), name='auth_forgot_password'),
     path('api/auth/reset-password/', ResetPasswordView.as_view(), name='auth_reset_password'),
+    path('api/auth/invite/', AcceptInviteView.as_view(), name='auth_accept_invite'),
     path('api/', include('apps.account.urls')),
     path('api/', include('apps.callminutes.urls')),
     path('api/', include('apps.course.urls')),

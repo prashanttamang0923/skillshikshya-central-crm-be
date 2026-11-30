@@ -17,7 +17,10 @@ class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = '__all__'
-        read_only_fields = ['is_staff', 'is_superuser', 'user_permissions', 'last_login', 'created_at', 'updated_at', 'call_seconds_balance']
+        read_only_fields = [
+            'is_staff', 'is_superuser', 'user_permissions', 'last_login', 'created_at', 'updated_at',
+            'call_seconds_balance', 'email_verified',
+        ]
 
     def get_user_permissions(self, obj):
         return sorted(obj.get_all_permissions())
@@ -47,8 +50,6 @@ class UserSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         actor = getattr(request, 'user', None)
         target = self.instance
-        if self.instance is None and not attrs.get('password'):
-            raise serializers.ValidationError({'password': ['Set a password for the new user.']})
         admin = attrs.pop('is_admin', None)
         if actor is None or not actor.is_authenticated:
             return attrs
@@ -94,10 +95,11 @@ class UserSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, validated_data):
+        """A new user is invited: they confirm their email and set their own password."""
         groups = validated_data.pop('groups', [])
-        password = validated_data.pop('password')
-        user = User(**validated_data)
-        user.set_password(password)
+        validated_data.pop('password', None)
+        user = User(**validated_data, email_verified=False)
+        user.set_unusable_password()
         user.save()
         if groups:
             user.groups.set(groups)
