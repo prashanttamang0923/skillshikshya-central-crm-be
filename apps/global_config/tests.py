@@ -474,7 +474,7 @@ class ReadRuleTests(APITestCase):
     def test_a_user_without_rights_reads_only_the_pick_lists(self):
         import re
 
-        from apps.global_config.permissions import OPEN, STAFF
+        from apps.global_config.permissions import OPEN, PUBLIC, STAFF
         from apps.global_config.testing import give_rights
 
         checked = 0
@@ -484,7 +484,7 @@ class ReadRuleTests(APITestCase):
             url = '/' + re.sub(r'[\^$]', '', path)
             self.client.force_authenticate(User.objects.get(pk=self.user.pk))
             status = self.client.get(url).status_code
-            if right == OPEN:
+            if right in (OPEN, PUBLIC):
                 self.assertNotEqual(status, 403, url)
                 continue
             self.assertEqual(status, 403, f'{url} needs {right}')

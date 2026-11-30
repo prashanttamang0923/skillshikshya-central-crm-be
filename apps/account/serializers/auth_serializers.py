@@ -31,6 +31,8 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             raise serializers.ValidationError(
                 'Invalid email or password.',
             )
+        if not user.email_verified:
+            raise serializers.ValidationError('Confirm your email first: open the link in your invite.')
         refusal = branch_refusal(user)
         if refusal:
             raise serializers.ValidationError(refusal)

@@ -1,4 +1,4 @@
-from rest_framework.permissions import SAFE_METHODS, BasePermission
+from rest_framework.permissions import SAFE_METHODS, AllowAny, BasePermission
 
 
 class IsStaffOrReadOnly(BasePermission):
@@ -70,6 +70,7 @@ def needs(perm):
 
 OPEN = 'open'    # a pick list every signed-in user's forms need
 STAFF = 'staff'  # staff only
+PUBLIC = 'public'  # anyone, signed in or not: the page an invite links to
 NO_READ_MESSAGE = "You don't have permission to see this."
 
 
@@ -105,6 +106,12 @@ class ReadRights:
             right = self.read_right()
             if right is None or not can(request.user, right):
                 self.permission_denied(request, message=NO_READ_MESSAGE, code='no_read_right')
+
+
+class PublicReads(AllowAny):
+    """For a view anyone may read, signed in or not."""
+
+    read_right = PUBLIC
 
 
 def reads(right):

@@ -90,12 +90,9 @@ class UserRightsTests(APITestCase):
         self.assertNotIn('refresh_token', response.cookies)
         new = User.objects.get(email='new@test.com')
         self.assertEqual(new.branch, self.ktm)  # kept in the manager's branch
-        self.assertTrue(new.check_password('Secret123!'))
-
-    def test_new_user_needs_a_password(self):
-        response = self.client.post('/api/auth/register/', {'email': 'n@test.com', 'name': 'N'}, format='json')
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('password', response.data)
+        # Invited: they set their own password from the email.
+        self.assertFalse(new.has_usable_password())
+        self.assertFalse(new.email_verified)
 
     def test_cannot_give_a_role_with_more_rights(self):
         response = self._register(groups=[self.admin_role.id])
@@ -455,6 +452,227 @@ class BranchRequiredTests(APITestCase):
         user.save(update_fields=['branch'])
         self.assertEqual(self.client.get('/api/users/me/').status_code, 401)
         self.assertEqual(self.client.post('/api/auth/refresh/', {}, format='json').status_code, 401)
+
+
+class AdministratorSwitchTests(APITestCase):
+    """An administrator can make and remove other administrators from the app."""
+
+    def setUp(self):
+        from apps.branch.models import Branch
+
+        self.ktm = Branch.objects.create(name='Kathmandu', code='KTM')
+        self.admin = User.objects.create_superuser(email='root@test.com', name='Root', password='pass')
+        self.client.force_authenticate(self.admin)
+
+    def test_add_an_administrator(self):
+        response = self.client.post('/api/auth/register/', {
+            'email': 'boss@test.com', 'name': 'Boss', 'password': 'Secret123!', 'is_admin': True,
+        }, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        boss = User.objects.get(email='boss@test.com')
+        self.assertTrue(boss.is_staff and boss.is_superuser)
+        self.assertIsNone(boss.branch)  # administrators need no branch
+        self.assertNotIn('is_admin', response.data['user'])
+
+    def test_make_and_remove_an_administrator(self):
+        user = User.objects.create_user(email='u@test.com', name='U', password='pass', branch=self.ktm)
+        url = f'/api/users/{user.id}/'
+        self.assertEqual(self.client.patch(url, {'is_admin': True}, format='json').status_code, 200)
+        user.refresh_from_db()
+        self.assertTrue(user.is_staff and user.is_superuser)
+
+        self.assertEqual(self.client.patch(url, {'is_admin': False}, format='json').status_code, 200)
+        user.refresh_from_db()
+        self.assertFalse(user.is_staff or user.is_superuser)
+
+    def test_removing_needs_a_branch(self):
+        boss = User.objects.create_superuser(email='boss@test.com', name='Boss', password='pass')
+        url = f'/api/users/{boss.id}/'
+        response = self.client.patch(url, {'is_admin': False}, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data['branch'], ['Pick a branch.'])
+        response = self.client.patch(url, {'is_admin': False, 'branch': self.ktm.id}, format='json')
+        self.assertEqual(response.status_code, 200)
+
+    def test_not_your_own(self):
+        response = self.client.patch(f'/api/users/{self.admin.id}/', {'is_admin': False}, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('your own administrator rights', str(response.data))
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.is_superuser)
+        # Saving yourself with the switch unchanged is fine.
+        response = self.client.patch(f'/api/users/{self.admin.id}/', {'is_admin': True, 'name': 'R'}, format='json')
+        self.assertEqual(response.status_code, 200)
+
+    def test_only_an_administrator(self):
+        staff = User.objects.create_user(email='s@test.com', name='Staff', password='pass', is_staff=True)
+        user = User.objects.create_user(email='u@test.com', name='U', password='pass', branch=self.ktm)
+        self.client.force_authenticate(staff)
+        response = self.client.patch(f'/api/users/{user.id}/', {'is_admin': True}, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Only an administrator', str(response.data))
+        # Staff saving a staff user without changing the switch doesn't make them a superuser.
+        response = self.client.patch(f'/api/users/{staff.id}/', {'is_admin': True, 'name': 'S'}, format='json')
+        self.assertEqual(response.status_code, 200)
+        staff.refresh_from_db()
+        self.assertFalse(staff.is_superuser)
+
+        manager = User.objects.create_user(email='m@test.com', name='M', password='pass', branch=self.ktm)
+        manager.user_permissions.add(*Permission.objects.filter(codename__in=['add_user', 'change_user', 'view_user']))
+        self.client.force_authenticate(User.objects.get(pk=manager.pk))
+        response = self.client.patch(f'/api/users/{user.id}/', {'is_admin': True}, format='json')
+        self.assertEqual(response.status_code, 400)
+        user.refresh_from_db()
+        self.assertFalse(user.is_staff)
+
+
+@override_settings(FRONTEND_URL='https://crm.test')
+class InviteTests(APITestCase):
+    """Someone added in the app confirms their email and sets a password before signing in."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        from apps.branch.models import Branch
+
+        from apps.account.tasks import send_invite_email_task
+
+        cache.clear()  # sign-in attempts are rate limited
+        # Send the invite right away instead of queuing it for the worker.
+        patcher = mock.patch.object(send_invite_email_task, 'delay', side_effect=send_invite_email_task)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.ktm = Branch.objects.create(name='Kathmandu', code='KTM')
+        self.root = User.objects.create_superuser(email='root@test.com', name='Root', password='pass')
+        self.role, _ = Group.objects.get_or_create(name='Counselor')
+        self.client.force_authenticate(self.root)
+
+    def _invite(self, **body):
+        from django.core import mail
+
+        mail.outbox.clear()
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post('/api/auth/register/', {
+                'email': 'sita@test.com', 'name': 'Sita', 'branch': self.ktm.id, **body,
+            }, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(len(mail.outbox), 1)
+        return User.objects.get(email='sita@test.com'), mail.outbox[0]
+
+    def _link(self, message):
+        import re
+        from urllib.parse import parse_qs, urlparse
+
+        url = re.search(r'https://crm\.test/accept-invite\?[^\s)\]>]+', message.body).group(0)
+        query = parse_qs(urlparse(url).query)
+        return query['uid'][0], query['token'][0]
+
+    def _sign_in(self, password):
+        self.client.force_authenticate(None)
+        return self.client.post('/api/auth/login/', {'email': 'sita@test.com', 'password': password}, format='json')
+
+    def test_invite_then_accept_then_sign_in(self):
+        user, message = self._invite(groups=[self.role.id])
+        self.assertEqual(message.to, ['sita@test.com'])
+        self.assertIn('Root added you', message.body)
+        self.assertIn('as Counselor', message.body)
+        self.assertFalse(user.email_verified)
+        self.assertFalse(user.has_usable_password())
+
+        uid, token = self._link(message)
+        self.client.force_authenticate(None)
+        check = self.client.get('/api/auth/invite/', {'uid': uid, 'token': token})
+        self.assertEqual(check.status_code, 200)
+        self.assertEqual(check.data, {'name': 'Sita', 'email': 'sita@test.com'})
+
+        response = self.client.post('/api/auth/invite/', {
+            'uid': uid, 'token': token, 'new_password': 'Kathmandu-2026', 'confirm_new_password': 'Kathmandu-2026',
+        }, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        user.refresh_from_db()
+        self.assertTrue(user.email_verified)
+        self.assertEqual(self._sign_in('Kathmandu-2026').status_code, 200)
+
+        # The link works once.
+        again = self.client.get('/api/auth/invite/', {'uid': uid, 'token': token})
+        self.assertEqual(again.status_code, 400)
+
+    def test_administrator_invite_says_so(self):
+        _, message = self._invite(is_admin=True)
+        self.assertIn('as an administrator', message.body)
+
+    def test_cannot_sign_in_before_accepting(self):
+        user, _ = self._invite()
+        user.set_password('known-pass-123')  # even with a password set some other way
+        user.save()
+        response = self._sign_in('known-pass-123')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Confirm your email first', str(response.data))
+
+    def test_bad_or_old_links(self):
+        user, message = self._invite()
+        uid, token = self._link(message)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get('/api/auth/invite/', {'uid': uid, 'token': 'x-y'}).status_code, 400)
+        mismatch = self.client.post('/api/auth/invite/', {
+            'uid': uid, 'token': token, 'new_password': 'Kathmandu-2026', 'confirm_new_password': 'other-2026',
+        }, format='json')
+        self.assertEqual(mismatch.status_code, 400)
+        weak = self.client.post('/api/auth/invite/', {
+            'uid': uid, 'token': token, 'new_password': '123', 'confirm_new_password': '123',
+        }, format='json')
+        self.assertEqual(weak.status_code, 400)
+        # A changed email kills the old link.
+        User.objects.filter(pk=user.pk).update(email='sita2@test.com')
+        self.assertEqual(self.client.get('/api/auth/invite/', {'uid': uid, 'token': token}).status_code, 400)
+        # So does time.
+        User.objects.filter(pk=user.pk).update(email='sita@test.com')
+        with mock.patch('apps.account.tokens.InviteTokenGenerator._now') as now:
+            from datetime import datetime, timedelta
+            now.return_value = datetime.now() + timedelta(days=8)
+            self.assertEqual(self.client.get('/api/auth/invite/', {'uid': uid, 'token': token}).status_code, 400)
+
+    def test_resend(self):
+        from django.core import mail
+
+        user, _ = self._invite()
+        mail.outbox.clear()
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(f'/api/users/{user.id}/resend-invite/')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(len(mail.outbox), 1)
+        # Users are added only through /api/auth/register/.
+        self.assertEqual(self.client.post('/api/users/', {'email': 'x@test.com'}).status_code, 405)
+        # Not once they've confirmed.
+        User.objects.filter(pk=user.pk).update(email_verified=True)
+        self.assertEqual(self.client.post(f'/api/users/{user.id}/resend-invite/').status_code, 400)
+
+    def test_resend_needs_rights(self):
+        user, _ = self._invite()
+        clerk = User.objects.create_user(email='c@test.com', name='C', password='pass', branch=self.ktm)
+        clerk.user_permissions.add(Permission.objects.get(codename='view_user'))
+        self.client.force_authenticate(User.objects.get(pk=clerk.pk))
+        self.assertEqual(self.client.post(f'/api/users/{user.id}/resend-invite/').status_code, 403)
+
+    def test_forgot_password_confirms_the_email_too(self):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        user, _ = self._invite()
+        self.client.force_authenticate(None)
+        with mock.patch('apps.account.auth_views.send_password_changed_email_task.delay'):
+            response = self.client.post('/api/auth/reset-password/', {
+                'uid': urlsafe_base64_encode(force_bytes(user.pk)),
+                'token': default_token_generator.make_token(user),
+                'new_password': 'Kathmandu-2026', 'confirm_new_password': 'Kathmandu-2026',
+            }, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        user.refresh_from_db()
+        self.assertTrue(user.email_verified)
+
+    def test_existing_users_are_confirmed(self):
+        self.assertTrue(self.root.email_verified)
 
 
 class SessionCookieTests(APITestCase):
