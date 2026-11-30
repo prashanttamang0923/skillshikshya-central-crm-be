@@ -3,7 +3,8 @@
 It needs the LEAD_INTAKE_TOKEN value in an X-Intake-Token header (without a
 token set, it only works while DEBUG is on), and is limited per IP. A course
 name that matches no course is kept on the enquiry as text; the intake never
-makes new courses.
+makes new courses. New leads go to the LEAD_INTAKE_BRANCH_CODE branch, and a
+source name the CRM doesn't have yet is added.
 """
 import hmac
 
@@ -13,6 +14,7 @@ from rest_framework.decorators import api_view, permission_classes, throttle_cla
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from apps.branch.models import Branch
 from apps.global_config.throttles import LeadIntakeThrottle
 
 from apps.lead.enquiries import add_enquiry, open_enquiry_for
@@ -30,12 +32,24 @@ def _course_names(data):
     return []
 
 
-def _token_ok(request):
+def token_ok(request):
     expected = settings.LEAD_INTAKE_TOKEN
     if not expected:
         return settings.DEBUG
     given = request.headers.get('X-Intake-Token', '')
     return hmac.compare_digest(given.encode(), expected.encode())
+
+
+def _branch():
+    code = settings.LEAD_INTAKE_BRANCH_CODE
+    return Branch.objects.filter(code__iexact=code, is_active=True).first() if code else None
+
+
+def _source(name):
+    name = (name or '').strip()[:LeadSource._meta.get_field('name').max_length]
+    if not name:
+        return None
+    return LeadSource.objects.filter(name__iexact=name).first() or LeadSource.objects.create(name=name)
 
 
 def _course(name):
@@ -72,7 +86,7 @@ def _too_long(*, full_name, phone, email, heard_from, course_names):
 @permission_classes([AllowAny])
 @throttle_classes([LeadIntakeThrottle])
 def lead_intake(request):
-    if not _token_ok(request):
+    if not token_ok(request):
         return Response({'detail': 'Not allowed.'}, status=status.HTTP_403_FORBIDDEN)
     data = request.data
 
@@ -95,10 +109,7 @@ def lead_intake(request):
     if errors:
         return Response(errors, status=status.HTTP_400_BAD_REQUEST)
 
-    source_name = data.get('source_name') or data.get('source', '')
-    source = None
-    if source_name:
-        source = LeadSource.objects.filter(name__iexact=source_name.strip()).first()
+    source = _source(data.get('source_name') or data.get('source', ''))
 
     custom_data = {}
     if data.get('education_level'):
@@ -132,6 +143,7 @@ def lead_intake(request):
         email=email,
         address=address,
         source=source,
+        branch=_branch(),
         heard_from=heard_from,
         custom_data=custom_data,
         notes=data.get('notes', ''),

@@ -4491,8 +4491,41 @@ class IntakeGuardTests(APITestCase):
         from rest_framework.throttling import SimpleRateThrottle
 
         with mock.patch.object(SimpleRateThrottle, 'THROTTLE_RATES', {'lead_intake': '2/hour'}):
+            codes = [self._post(token='wrong', phone_number=f'98000009{i:02d}').status_code for i in range(3)]
+        self.assertEqual(codes, [403, 403, 429])
+
+    @override_settings(LEAD_INTAKE_TOKEN='secret')
+    def test_the_token_skips_the_limit(self):
+        from rest_framework.throttling import SimpleRateThrottle
+
+        with mock.patch.object(SimpleRateThrottle, 'THROTTLE_RATES', {'lead_intake': '2/hour'}):
             codes = [self._post(token='secret', phone_number=f'98000009{i:02d}').status_code for i in range(3)]
-        self.assertEqual(codes, [201, 201, 429])
+        self.assertEqual(codes, [201, 201, 201])
+
+    @override_settings(LEAD_INTAKE_TOKEN='secret', LEAD_INTAKE_BRANCH_CODE='KTM')
+    def test_new_leads_go_to_the_intake_branch(self):
+        from apps.branch.models import Branch
+
+        Branch.objects.create(name='Butwal', code='BTL')
+        main = Branch.objects.create(name='Sankhamul', code='KTM')
+        response = self._post(token='secret', course_interests='Python')
+        self.assertEqual(response.status_code, 201, response.data)
+        lead = Lead.objects.get(id=response.data['id'])
+        self.assertEqual(lead.branch, main)
+        self.assertEqual(lead.course_interests.get().branch, main)
+
+    @override_settings(LEAD_INTAKE_TOKEN='secret', LEAD_INTAKE_BRANCH_CODE='KTM')
+    def test_no_branch_when_the_code_is_missing(self):
+        response = self._post(token='secret')
+        self.assertIsNone(Lead.objects.get(id=response.data['id']).branch)
+
+    @override_settings(LEAD_INTAKE_TOKEN='secret')
+    def test_a_new_source_name_is_added_once(self):
+        first = self._post(token='secret', source_name='Website')
+        second = self._post(token='secret', phone_number='9800000999', source_name='website')
+        self.assertEqual(LeadSource.objects.filter(name__iexact='website').count(), 1)
+        for response in (first, second):
+            self.assertEqual(Lead.objects.get(id=response.data['id']).source.name, 'Website')
 
 
 class SignInRateLimitTests(APITestCase):
