@@ -457,6 +457,78 @@ class BranchRequiredTests(APITestCase):
         self.assertEqual(self.client.post('/api/auth/refresh/', {}, format='json').status_code, 401)
 
 
+class AdministratorSwitchTests(APITestCase):
+    """An administrator can make and remove other administrators from the app."""
+
+    def setUp(self):
+        from apps.branch.models import Branch
+
+        self.ktm = Branch.objects.create(name='Kathmandu', code='KTM')
+        self.admin = User.objects.create_superuser(email='root@test.com', name='Root', password='pass')
+        self.client.force_authenticate(self.admin)
+
+    def test_add_an_administrator(self):
+        response = self.client.post('/api/auth/register/', {
+            'email': 'boss@test.com', 'name': 'Boss', 'password': 'Secret123!', 'is_admin': True,
+        }, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        boss = User.objects.get(email='boss@test.com')
+        self.assertTrue(boss.is_staff and boss.is_superuser)
+        self.assertIsNone(boss.branch)  # administrators need no branch
+        self.assertNotIn('is_admin', response.data['user'])
+
+    def test_make_and_remove_an_administrator(self):
+        user = User.objects.create_user(email='u@test.com', name='U', password='pass', branch=self.ktm)
+        url = f'/api/users/{user.id}/'
+        self.assertEqual(self.client.patch(url, {'is_admin': True}, format='json').status_code, 200)
+        user.refresh_from_db()
+        self.assertTrue(user.is_staff and user.is_superuser)
+
+        self.assertEqual(self.client.patch(url, {'is_admin': False}, format='json').status_code, 200)
+        user.refresh_from_db()
+        self.assertFalse(user.is_staff or user.is_superuser)
+
+    def test_removing_needs_a_branch(self):
+        boss = User.objects.create_superuser(email='boss@test.com', name='Boss', password='pass')
+        url = f'/api/users/{boss.id}/'
+        response = self.client.patch(url, {'is_admin': False}, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data['branch'], ['Pick a branch.'])
+        response = self.client.patch(url, {'is_admin': False, 'branch': self.ktm.id}, format='json')
+        self.assertEqual(response.status_code, 200)
+
+    def test_not_your_own(self):
+        response = self.client.patch(f'/api/users/{self.admin.id}/', {'is_admin': False}, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('your own administrator rights', str(response.data))
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.is_superuser)
+        # Saving yourself with the switch unchanged is fine.
+        response = self.client.patch(f'/api/users/{self.admin.id}/', {'is_admin': True, 'name': 'R'}, format='json')
+        self.assertEqual(response.status_code, 200)
+
+    def test_only_an_administrator(self):
+        staff = User.objects.create_user(email='s@test.com', name='Staff', password='pass', is_staff=True)
+        user = User.objects.create_user(email='u@test.com', name='U', password='pass', branch=self.ktm)
+        self.client.force_authenticate(staff)
+        response = self.client.patch(f'/api/users/{user.id}/', {'is_admin': True}, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Only an administrator', str(response.data))
+        # Staff saving a staff user without changing the switch doesn't make them a superuser.
+        response = self.client.patch(f'/api/users/{staff.id}/', {'is_admin': True, 'name': 'S'}, format='json')
+        self.assertEqual(response.status_code, 200)
+        staff.refresh_from_db()
+        self.assertFalse(staff.is_superuser)
+
+        manager = User.objects.create_user(email='m@test.com', name='M', password='pass', branch=self.ktm)
+        manager.user_permissions.add(*Permission.objects.filter(codename__in=['add_user', 'change_user', 'view_user']))
+        self.client.force_authenticate(User.objects.get(pk=manager.pk))
+        response = self.client.patch(f'/api/users/{user.id}/', {'is_admin': True}, format='json')
+        self.assertEqual(response.status_code, 400)
+        user.refresh_from_db()
+        self.assertFalse(user.is_staff)
+
+
 class SessionCookieTests(APITestCase):
     """Refresh and sign out with a good, used, bad or missing refresh token."""
 

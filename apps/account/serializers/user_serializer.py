@@ -3,8 +3,14 @@ from apps.account.models import User
 from apps.account.tokens import sign_out_everywhere
 
 
+def _is_admin(user):
+    return user is not None and (user.is_staff or user.is_superuser)
+
+
 class UserSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, required=False)
+    # Administrator: is_staff and is_superuser together, as createsuperuser makes them.
+    is_admin = serializers.BooleanField(write_only=True, required=False)
     user_permissions = serializers.SerializerMethodField()
     branch_name = serializers.CharField(source='branch.name', read_only=True)
 
@@ -20,7 +26,8 @@ class UserSerializer(serializers.ModelSerializer):
         attrs = self._check_rights(attrs)
         # Everyone but staff works inside one branch.
         target = self.instance
-        if not (target is not None and (target.is_staff or target.is_superuser)):
+        staff = attrs['is_staff'] if 'is_staff' in attrs else _is_admin(target)
+        if not staff:
             branch = attrs['branch'] if 'branch' in attrs else getattr(target, 'branch', None)
             if branch is None:
                 raise serializers.ValidationError({'branch': ['Pick a branch.']})
@@ -30,6 +37,8 @@ class UserSerializer(serializers.ModelSerializer):
         """Who may give which rights.
 
         Staff may do anything, except that only a superuser edits a superuser.
+        Only an administrator (a superuser) makes or removes administrators,
+        and never their own rights, so there is always one left.
         Other users with add/change user rights (e.g. a branch manager):
         - can't edit staff, or change their own roles, branch or active state;
         - can't give a role with a right they don't have themselves;
@@ -40,10 +49,20 @@ class UserSerializer(serializers.ModelSerializer):
         target = self.instance
         if self.instance is None and not attrs.get('password'):
             raise serializers.ValidationError({'password': ['Set a password for the new user.']})
+        admin = attrs.pop('is_admin', None)
         if actor is None or not actor.is_authenticated:
             return attrs
         if target is not None and target.is_superuser and not actor.is_superuser:
             raise serializers.ValidationError('Only a superuser can change a superuser.')
+        if admin is not None and admin != _is_admin(target):
+            # Only an administrator makes or removes one, never their own, so one always stays.
+            if not actor.is_superuser:
+                raise serializers.ValidationError(
+                    {'is_admin': ['Only an administrator can make or remove administrators.']})
+            if target is not None and target.pk == actor.pk:
+                raise serializers.ValidationError(
+                    {'is_admin': ['You can’t remove your own administrator rights.']})
+            attrs['is_staff'] = attrs['is_superuser'] = admin
         if actor.is_staff or actor.is_superuser:
             return attrs
 
