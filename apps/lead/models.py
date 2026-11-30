@@ -207,6 +207,8 @@ class Lead(models.Model):
         null=True, blank=True, related_name='leads',
     )
     heard_from = models.CharField(max_length=500, null=True, blank=True)
+    # Came to the office: a walk-in, or filled the website enroll form there.
+    visited_office = models.BooleanField(default=False)
     campaign = models.ForeignKey(
         Campaign, on_delete=models.SET_NULL,
         null=True, blank=True, related_name='leads',

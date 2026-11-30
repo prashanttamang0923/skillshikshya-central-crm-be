@@ -325,6 +325,19 @@ class BranchWallTests(FlowTestCase):
         self.assertEqual(Lead.objects.get(pk=response.data['id']).branch, self.ktm)
         self.assertEqual(self.client.get(f'/api/leads/{response.data["id"]}/').status_code, 200)
 
+    def test_visited_office_is_set_on_the_lead_form_and_filters_the_list(self):
+        self._as(self._user('Counselor'))
+        made = self.client.post(
+            '/api/leads/', {'full_name': 'Came In', 'phone': self._phone(), 'visited_office': True}, format='json',
+        )
+        self.assertTrue(made.data['visited_office'])
+        self.client.post('/api/leads/', {'full_name': 'Called', 'phone': self._phone()}, format='json')
+        listed = self.client.get('/api/leads/', {'visited_office': 'true'}).data
+        names = [row['full_name'] for row in listed.get('results', listed)]
+        self.assertEqual(names, ['Came In'])
+        changed = self.client.patch(f'/api/leads/{made.data["id"]}/', {'visited_office': False}, format='json')
+        self.assertFalse(changed.data['visited_office'])
+
     def test_branch_user_cannot_add_a_lead_to_another_branch(self):
         self._as(self._user('Counselor'))
         self.client.post('/api/leads/', {
@@ -779,6 +792,28 @@ class IntakeFlowTests(APITestCase):
         response = self._post(format='multipart', has_laptop='false')
         self.assertEqual(response.status_code, 201, response.data)
         self.assertIs(Lead.objects.get().custom_data['has_laptop'], False)
+
+    @override_settings(LEAD_INTAKE_TOKEN='t')
+    def test_visited_office_from_the_website_form(self):
+        self._post(visited_office=True)
+        self.assertTrue(Lead.objects.get().visited_office)
+        Lead.objects.all().delete()
+        self._post(format='multipart', visited_office='no')
+        self.assertFalse(Lead.objects.get().visited_office)
+        Lead.objects.all().delete()
+        self._post()
+        self.assertFalse(Lead.objects.get().visited_office)
+
+    @override_settings(LEAD_INTAKE_TOKEN='t')
+    def test_a_visit_marks_the_lead_found_by_phone_and_a_no_never_unmarks_it(self):
+        lead = Lead.objects.create(full_name='Known', phone='+977-9800000555')
+        response = self._post(visited_office='yes')
+        self.assertTrue(response.data['existing'])
+        lead.refresh_from_db()
+        self.assertTrue(lead.visited_office)
+        self._post(visited_office='no')
+        lead.refresh_from_db()
+        self.assertTrue(lead.visited_office)
 
 
 class SignInFlowTests(FlowTestCase):

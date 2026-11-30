@@ -4,7 +4,8 @@ It needs the LEAD_INTAKE_TOKEN value in an X-Intake-Token header (without a
 token set, it only works while DEBUG is on), and is limited per IP. A course
 name that matches no course is kept on the enquiry as text; the intake never
 makes new courses. New leads go to the LEAD_INTAKE_BRANCH_CODE branch, and a
-source name the CRM doesn't have yet is added.
+source name the CRM doesn't have yet is added. visited_office (yes/no) says the
+form was filled at the office; a yes also marks a lead found by phone.
 """
 import hmac
 
@@ -57,7 +58,7 @@ def _course(name):
     return match_or_create_course(name, create_unknown=False)
 
 
-def _has_laptop(value):
+def _is_yes(value):
     """A form's "false", "0", "no", "off" or "" is False."""
     if isinstance(value, str):
         return value.strip().lower() not in ('false', '0', 'no', 'off', '')
@@ -118,16 +119,21 @@ def lead_intake(request):
     if data.get('learning_format'):
         custom_data['preferred_learning_mode'] = data['learning_format']
     if data.get('has_laptop') is not None:
-        custom_data['has_laptop'] = _has_laptop(data['has_laptop'])
+        custom_data['has_laptop'] = _is_yes(data['has_laptop'])
     if data.get('referred_by'):
         custom_data['referral'] = {
             'referred_by_name': data['referred_by'],
             'notes': 'Auto-created from external intake',
         }
 
+    visited_office = data.get('visited_office') is not None and _is_yes(data['visited_office'])
+
     existing = phone_matches(phone).first()
     if existing is not None:
         # The same person asking again: add the new courses to their lead.
+        if visited_office and not existing.visited_office:
+            existing.visited_office = True
+            existing.save(update_fields=['visited_office', 'updated_at'])
         for name in _course_names(data):
             course, _ = _course(name)
             if open_enquiry_for(existing, course, name):
@@ -146,6 +152,7 @@ def lead_intake(request):
         source=source,
         branch=website_branch(),
         heard_from=heard_from,
+        visited_office=visited_office,
         custom_data=custom_data,
         notes=data.get('notes', ''),
     )

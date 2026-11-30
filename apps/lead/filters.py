@@ -146,6 +146,7 @@ class LeadFilter(django_filters.FilterSet):
             'assigned_counselor': ['exact'],
             'primary_course': ['exact'],
             'is_converted': ['exact'],
+            'visited_office': ['exact'],
             'is_archived': ['exact'],
             'tags': ['exact'],
         }
