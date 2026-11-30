@@ -632,7 +632,7 @@ class Enrollment(models.Model):
     class Meta:
         db_table = 'enrollments'
         ordering = ['-enrollment_date']
-        permissions = [('change_sale_agent', 'Can change the agent of a sale')]
+        permissions = [('change_sale_agent', 'Can change the counselor of a sale')]
 
     def __str__(self):
         return f'{self.lead.reference_number} → {self.course.name} ({self.status})'
@@ -827,7 +827,7 @@ class EnrollmentHistory(models.Model):
         UNDO_COMPLETE = 'undo_complete', 'Completion undone'
         CHANGE_STATUS = 'change_status', 'Status changed'
         MOVE_BRANCH = 'move_branch', 'Moved branch'
-        CHANGE_AGENT = 'change_agent', 'Agent changed'
+        CHANGE_AGENT = 'change_agent', 'Counselor changed'
 
     enrollment = models.ForeignKey(
         Enrollment, on_delete=models.PROTECT, related_name='history',

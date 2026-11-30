@@ -445,7 +445,7 @@ class EnrollmentSerializer(serializers.ModelSerializer):
                     'money counts there. Use Move to change where the student sits.'
                 )
             if self._changed(attrs, 'sold_by'):
-                errors['sold_by'] = 'Use Change agent and give a reason.'
+                errors['sold_by'] = 'Use Change counselor and give a reason.'
             if errors:
                 raise serializers.ValidationError(errors)
 

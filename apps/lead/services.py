@@ -642,7 +642,7 @@ def change_agent(enrollment, *, agent, reason, user):
     """Credit the sale to another agent, with a reason in the history."""
     enrollment = _lock(enrollment)
     if agent.pk == enrollment.sold_by_id:
-        raise ActionRefused(f'{agent.name} is already the agent of this enrollment.')
+        raise ActionRefused(f'{agent.name} is already the counselor of this enrollment.')
     before = enrollment.sold_by
     enrollment.sold_by = agent
     enrollment.updated_by = user
