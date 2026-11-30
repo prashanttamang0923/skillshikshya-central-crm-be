@@ -114,10 +114,11 @@ class ClearTestDataTests(APITestCase):
         self.assertTrue(Course.objects.filter(pk=self.course.pk).exists())
         self.assertEqual(CourseBatch.objects.count(), 2)
 
-    def test_batches_too_except_those_in_use(self):
+    def test_course_batches_too_except_those_in_use(self):
         self.run_command('--confirm', '--batches')
         self.assertEqual(list(CourseBatch.objects.values_list('pk', flat=True)), [self.used.pk])
-        self.assertEqual(list(Batch.objects.values_list('name', flat=True)), ['Morning'])
+        # Shifts are setup: they stay, used or not.
+        self.assertEqual(list(Batch.objects.values_list('name', flat=True)), ['Evening', 'Morning'])
 
     def test_twice_is_harmless(self):
         self.run_command('--confirm')
