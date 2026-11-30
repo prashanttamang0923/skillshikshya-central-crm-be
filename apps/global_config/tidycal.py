@@ -4,10 +4,15 @@ tidycal_config() returns the token saved on Settings › TidyCal, else the
 server's TIDYCAL_API_TOKEN. Requests go to https://tidycal.com/api with the
 token as a Bearer header. With a team picked there, the Online counseling page
 shows only that team's bookings. TidyCal allows 60 requests a minute per account, so
-answers are cached for a short time, keyed by the token, so a new token never
-sees the old account's data.
+answers are cached in the shared cache (Redis in production), keyed by the
+token, so a new token never sees the old account's data.
+
+With live updates on (Settings › TidyCal), TidyCal posts to
+/api/public/tidycal-webhook/ whenever a booking is made, cancelled, moved or
+approved; signature_ok() checks those posts.
 """
 import hashlib
+import hmac
 import time
 from dataclasses import dataclass
 from urllib.parse import urlencode
@@ -28,6 +33,7 @@ class TidyCalConfig:
     source: str = 'none'  # 'saved' (Settings page), 'server' (.env) or 'none'
     team_id: int | None = None
     team_name: str = ''
+    live_updates: bool = False  # a TidyCal webhook tells the CRM when bookings change
 
     @property
     def ready(self):
@@ -49,6 +55,7 @@ def tidycal_config():
         return TidyCalConfig(
             api_token=saved.api_token, source='saved',
             team_id=saved.team_id, team_name=saved.team_name,
+            live_updates=bool(saved.webhook_id),
         )
     token = getattr(settings, 'TIDYCAL_API_TOKEN', '')
     return TidyCalConfig(api_token=token, source='server' if token else 'none')
@@ -82,14 +89,13 @@ def _error_for(response):
     return f'TidyCal answered with error {response.status_code}.'
 
 
-def tidycal_get(cfg, path, params=None):
-    """GET a TidyCal API path. Raises TidyCalError with a message for the user."""
+def _send(cfg, method, path, **kwargs):
     try:
-        response = requests.get(
+        response = getattr(requests, method)(
             f'{BASE_URL}{path}',
-            params=params or None,
             headers={'Authorization': f'Bearer {cfg.api_token}', 'Accept': 'application/json'},
             timeout=TIMEOUT,
+            **kwargs,
         )
     except requests.Timeout:
         raise TidyCalError('TidyCal took too long to answer.') from None
@@ -97,15 +103,40 @@ def tidycal_get(cfg, path, params=None):
         raise TidyCalError("Couldn't reach TidyCal.") from None
     if response.status_code >= 400:
         raise TidyCalError(_error_for(response), response.status_code)
+    if response.status_code == 204:
+        return {}
     try:
         return response.json()
     except ValueError:
         raise TidyCalError("TidyCal's answer couldn't be read.") from None
 
 
+def tidycal_get(cfg, path, params=None):
+    """GET a TidyCal API path. Raises TidyCalError with a message for the user."""
+    return _send(cfg, 'get', path, params=params or None)
+
+
+def tidycal_post(cfg, path, body):
+    return _send(cfg, 'post', path, json=body)
+
+
+def tidycal_delete(cfg, path):
+    return _send(cfg, 'delete', path)
+
+
+def _generation(cfg):
+    return cache.get_or_set(f'tidycal:{cfg.cache_prefix}:generation', 0, None)
+
+
+def forget_answers(cfg):
+    """Drop every cached TidyCal answer for this token (Refresh on the page)."""
+    key = f'tidycal:{cfg.cache_prefix}:generation'
+    cache.set(key, _generation(cfg) + 1, None)
+
+
 def cached_get(cfg, path, params=None, *, seconds=60):
     query = urlencode(sorted((params or {}).items()))
-    key = f'tidycal:{cfg.cache_prefix}:{path}?{query}'
+    key = f'tidycal:{cfg.cache_prefix}:{_generation(cfg)}:{path}?{query}'
     data = cache.get(key)
     if data is None:
         data = tidycal_get(cfg, path, params)
@@ -133,8 +164,8 @@ def account_of(me):
 
 
 def account(cfg):
-    """The TidyCal account behind the token. Cached for 5 minutes."""
-    return account_of(cached_get(cfg, '/me', seconds=300))
+    """The TidyCal account behind the token. Cached for an hour."""
+    return account_of(cached_get(cfg, '/me', seconds=3600))
 
 
 MAX_TEAM_LIST_PAGES = 5
@@ -166,3 +197,28 @@ def run_tidycal_test(cfg):
 
 def _ms(started):
     return round((time.monotonic() - started) * 1000)
+
+
+SIGNATURE_TOLERANCE = 300  # seconds between TidyCal's clock and ours
+
+
+def signature_ok(secret, header, body, now=None):
+    """Whether a TidyCal-Signature header (t=<unix time>,v1=<hex>) signs this raw body.
+
+    v1 is HMAC-SHA256 of "<t>.<body>" keyed with the whole whsec_ secret. A
+    signature more than 5 minutes old is refused, so a captured post can't be
+    replayed.
+    """
+    if not secret or not header:
+        return False
+    parts = {}
+    for part in header.split(','):
+        name, _, value = part.strip().partition('=')
+        parts[name] = value
+    stamp, given = parts.get('t', ''), parts.get('v1', '')
+    if not stamp.isdigit() or not given:
+        return False
+    if abs((now if now is not None else time.time()) - int(stamp)) > SIGNATURE_TOLERANCE:
+        return False
+    expected = hmac.new(secret.encode(), stamp.encode() + b'.' + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, given)

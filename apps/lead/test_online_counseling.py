@@ -293,7 +293,7 @@ class OnlineCounselingTests(APITestCase):
         self.assertEqual(rows[1]['questions'], [{'question': 'Which course?', 'answer': 'Python'}])
         path, params, headers = fake.calls[0]
         self.assertEqual(path, '/bookings')
-        self.assertEqual(params['order_by'], 'starts_at asc')
+        self.assertEqual(params['order_by'], 'starts_at desc')
         self.assertEqual(params['include_teams'], 'true')
         self.assertEqual(headers['Authorization'], 'Bearer tidycal-test-token-123456')
 
@@ -304,7 +304,7 @@ class OnlineCounselingTests(APITestCase):
             cancelled = self.client.get('/api/online-counseling/bookings/?view=cancelled').data['results']
         self.assertEqual([r['id'] for r in past], [1])
         self.assertEqual([(r['id'], r['status']) for r in cancelled], [(5, 'cancelled')])
-        self.assertEqual(fake.calls[-1][1]['cancelled'], 'true')
+        self.assertIn('true', [c[1].get('cancelled') for c in fake.calls])
 
     def test_summary(self):
         fake = FakeTidyCal([booking(3, hours=1), booking(4, hours=24 * 10), booking(1, hours=-48)])
@@ -321,7 +321,8 @@ class OnlineCounselingTests(APITestCase):
         with self._with(fake):
             self.client.get('/api/online-counseling/bookings/')
             self.client.get('/api/online-counseling/bookings/')
-        self.assertEqual([c[0] for c in fake.calls], ['/bookings', '/booking-types'])
+        # All bookings, then the cancelled ones, then the booking types; then nothing more.
+        self.assertEqual([c[0] for c in fake.calls], ['/bookings', '/bookings', '/booking-types'])
 
     def test_a_refused_token_shows_a_message(self):
         with self._with(FakeTidyCal([], status_code=401)):

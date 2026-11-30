@@ -195,6 +195,21 @@ LANGUAGE_CODE = 'en-us'
 # Days, dates and reports follow Nepal time. Times are still stored in UTC.
 TIME_ZONE = 'Asia/Kathmandu'
 
+
+# Cache. Production sets CACHE_URL to Redis so every web worker shares one
+# cache (the TidyCal bookings, for one). Without it each process keeps its own.
+
+CACHE_URL = os.environ.get('CACHE_URL', '')
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': CACHE_URL,
+        'KEY_PREFIX': 'crm',
+    } if CACHE_URL else {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+    },
+}
+
 USE_I18N = True
 
 USE_TZ = True
