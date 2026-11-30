@@ -426,7 +426,7 @@ def agent_detail_report(request, agent):
     else:
         user = User.objects.select_related('branch').filter(pk=agent).first()
         if user is None:
-            return {'error': 'No such agent.', 'status': 404}
+            return {'error': 'No such counselor.', 'status': 404}
         ids = [user.pk]
     who = Q(sold_by__isnull=True) if user is None else Q(sold_by=user)
 
