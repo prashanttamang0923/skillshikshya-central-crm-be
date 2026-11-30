@@ -526,8 +526,7 @@ class AdministratorSwitchTests(APITestCase):
         self.assertFalse(user.is_staff)
 
 
-@override_settings(CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True,
-                   FRONTEND_URL='https://crm.test')
+@override_settings(FRONTEND_URL='https://crm.test')
 class InviteTests(APITestCase):
     """Someone added in the app confirms their email and sets a password before signing in."""
 
@@ -536,7 +535,13 @@ class InviteTests(APITestCase):
 
         from apps.branch.models import Branch
 
+        from apps.account.tasks import send_invite_email_task
+
         cache.clear()  # sign-in attempts are rate limited
+        # Send the invite right away instead of queuing it for the worker.
+        patcher = mock.patch.object(send_invite_email_task, 'delay', side_effect=send_invite_email_task)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.ktm = Branch.objects.create(name='Kathmandu', code='KTM')
         self.root = User.objects.create_superuser(email='root@test.com', name='Root', password='pass')
         self.role, _ = Group.objects.get_or_create(name='Counselor')
