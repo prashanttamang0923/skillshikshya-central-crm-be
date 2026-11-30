@@ -1,0 +1,12 @@
+{% extends "emails/base.html" %}
+{% block subject %}You are invited to the {{ org.name }} CRM{% endblock %}
+{% block preheader %}Confirm your email and set a password within {{ days }} days.{% endblock %}
+{% block title %}You are invited to the {{ org.name }} CRM{% endblock %}
+{% block content %}
+<p style="margin:0 0 12px;">Hello {{ name }},</p>
+<p style="margin:0;">{% if inviter %}{{ inviter }} added you{% else %}You have been added{% endif %} to the {{ org.name }} CRM{% if as_what %} as {{ as_what }}{% endif %}. Confirm your email and set your password to sign in. The link works for {{ days }} days.</p>
+{% include "emails/_button.html" with url=invite_link label="Confirm email and set password" %}
+<p style="margin:0 0 12px; font-size:12px; color:#5f6b66; word-break:break-all;">Or open this link: {{ invite_link }}</p>
+<p style="margin:0;">If you didn't expect this, you can ignore this email.</p>
+{% endblock %}
+{% block signoff %}{{ org.name }} CRM{% endblock %}
