@@ -2,9 +2,9 @@
 
 Kept:
 - users, roles and permissions, and each user's call-minute balance and history;
-- setup: branches, courses and categories, lead sources, statuses, priorities,
-  tags, campaigns, institutions, provinces and cities, learning modes, and
-  the Settings pages;
+- setup: branches, courses and categories, shifts (Morning, Day, Evening),
+  lead sources, statuses, priorities, tags, campaigns, institutions,
+  provinces and cities, learning modes, and the Settings pages;
 - leads from the website (source "Website", or an enquiry from the website
   added to a lead with the same phone) and everything that belongs to them:
   enquiries, calls, follow-ups, activity, documents, voice notes, enrollments
@@ -12,8 +12,8 @@ Kept:
 
 Removed: every other lead (deleted ones too) with everything that belongs to
 it, students without a kept lead, every notification, and the sent-email log
-except for kept leads. --batches also removes batches and --teams-accounts
-Teams accounts, except those a kept enrollment uses.
+except for kept leads. --batches also removes course batches and
+--teams-accounts Teams accounts, except those a kept enrollment uses.
 
 Without --confirm nothing is removed: it shows what would be. With it,
 everything goes in one transaction, so it is all or nothing. Uploaded
@@ -27,7 +27,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import Q
 
-from apps.course.models import Batch, BatchClosing, BatchCost, CourseBatch
+from apps.course.models import BatchClosing, BatchCost, CourseBatch
 from apps.global_config.models import EmailLog
 from apps.invoices.models import Invoice
 from apps.lead.models import (
@@ -97,8 +97,6 @@ def plan(*, batches=False, teams_accounts=False):
             ('Batch closings', BatchClosing.objects.filter(course_batch__in=course_batches)),
             ('Batch costs', BatchCost.objects.filter(course_batch__in=course_batches)),
             ('Course batches', course_batches),
-            ('Batches', Batch.objects.exclude(
-                pk__in=CourseBatch.objects.filter(pk__in=used).values('batch_id'))),
         ]
     if teams_accounts:
         steps.append(('Teams accounts', TeamsAccount.objects.exclude(
@@ -111,7 +109,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('--confirm', action='store_true', help='Remove the data. Without it, only show what would go.')
-        parser.add_argument('--batches', action='store_true', help='Also remove batches no kept enrollment uses.')
+        parser.add_argument('--batches', action='store_true', help='Also remove course batches no kept enrollment uses. Shifts stay.')
         parser.add_argument('--teams-accounts', action='store_true',
                             help='Also remove Teams accounts no kept enrollment uses.')
 
