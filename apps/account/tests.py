@@ -50,7 +50,8 @@ class DefaultRolesTests(APITestCase):
         from apps.account.viewsets.permission_viewset import PermissionViewSet
 
         listed = set(PermissionViewSet.queryset.values_list('pk', flat=True))
-        for group in Group.objects.filter(name__in=['Branch Manager', 'Counselor', 'Accountant', 'Front Desk', 'Trainer']):
+        roles = ['Branch Manager', 'Counselor', 'Accountant', 'Front Desk', 'Trainer', 'Digital Marketing']
+        for group in Group.objects.filter(name__in=roles):
             missing = group.permissions.exclude(pk__in=listed).values_list('codename', flat=True)
             self.assertEqual(list(missing), [], group.name)
 
@@ -145,6 +146,7 @@ class DefaultRolesMigrationTests(APITestCase):
         later = {
             'student': importlib.import_module('apps.student.migrations.0005_branch_moves').ROLE_RIGHTS,
             'lead': importlib.import_module('apps.lead.migrations.0042_enrollment_agent').ROLE_RIGHTS,
+            'branch': importlib.import_module('apps.account.migrations.0012_digital_marketing_role').ROLE_RIGHTS,
         }
         for name, models in _role_migration().DEFAULT_ROLES.items():
             expected = {
@@ -223,6 +225,48 @@ class DefaultRoleAbilitiesTests(APITestCase):
                 self.assertTrue(user.has_perm(perm), f'{name} should have {perm}')
             for perm in self.CANNOT[name]:
                 self.assertFalse(user.has_perm(perm), f'{name} should not have {perm}')
+
+
+class DigitalMarketingRoleTests(APITestCase):
+    """Digital Marketing reads the Sales and Students pages and nothing else."""
+
+    def setUp(self):
+        from apps.branch.models import Branch
+
+        self.branch = Branch.objects.create(name='Kathmandu', code='KTM')
+        self.user = User.objects.create_user(
+            email='dm@test.com', name='Dee', password='x', branch=self.branch,
+        )
+        self.user.groups.add(Group.objects.get(name='Digital Marketing'))
+
+    def test_the_role_only_reads(self):
+        rights = set(Group.objects.get(name='Digital Marketing').permissions.values_list('codename', flat=True))
+        self.assertTrue(rights)
+        self.assertEqual({r for r in rights if not r.startswith('view_')}, set())
+        for perm in [
+            'lead.view_lead', 'lead.view_followup', 'lead.view_leadcall', 'lead.view_enrollment',
+            'student.view_student', 'course.view_coursebatch', 'lead.view_teamsaccount',
+        ]:
+            self.assertTrue(self.user.has_perm(perm), perm)
+        # No money, reports or setup: payments, invoices, courses, branches, users.
+        for perm in [
+            'lead.view_payment', 'invoices.view_invoice', 'course.view_course', 'course.view_batchcost',
+            'branch.view_branch', 'account.view_user', 'lead.add_lead', 'lead.change_lead',
+            'lead.add_leadcall', 'lead.change_enrollment',
+        ]:
+            self.assertFalse(self.user.has_perm(perm), perm)
+
+    def test_reads_leads_but_cannot_add_one(self):
+        self.client.force_authenticate(self.user)
+        self.assertEqual(self.client.get('/api/leads/').status_code, 200)
+        response = self.client.post('/api/leads/', {'full_name': 'Hari', 'phone': '9800077103'}, format='json')
+        self.assertEqual(response.status_code, 403)
+
+    def test_other_roles_keep_the_branches_page(self):
+        for name in DEFAULT_ROLE_NAMES:
+            self.assertTrue(
+                Group.objects.get(name=name).permissions.filter(codename='view_branch').exists(), name,
+            )
 
 
 class DefaultRolesThroughTheApiTests(APITestCase):
