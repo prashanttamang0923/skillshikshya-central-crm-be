@@ -612,10 +612,24 @@ class LeadListSerializer(serializers.ModelSerializer):
     city_name = serializers.CharField(source='city.name', read_only=True)
     created_by_name = serializers.CharField(source='created_by.name', read_only=True)
     updated_by_name = serializers.CharField(source='updated_by.name', read_only=True)
+    # The newest call and how many there are (annotated on the lead list).
+    last_call_at = serializers.SerializerMethodField()
+    last_call_outcome = serializers.SerializerMethodField()
+    calls_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Lead
         fields = '__all__'
+
+    def get_last_call_at(self, obj):
+        value = getattr(obj, 'last_call_at', None)
+        return serializers.DateTimeField().to_representation(value) if value else None
+
+    def get_last_call_outcome(self, obj):
+        return getattr(obj, 'last_call_outcome', None)
+
+    def get_calls_count(self, obj):
+        return getattr(obj, 'calls_count', 0)
 
 
 class LeadImportSerializer(serializers.Serializer):

@@ -191,7 +191,7 @@ class LeadViewSet(ReadRights, viewsets.ModelViewSet):
     search_fields = ['full_name', 'username', 'phone', 'email', 'notes', 'reference_number']
     ordering_fields = [
         'id', 'reference_number', 'full_name', 'lead_score', 'expected_revenue',
-        'created_at', 'updated_at', 'last_contact_at', 'next_followup_at',
+        'created_at', 'updated_at', 'last_contact_at', 'next_followup_at', 'responded_at',
         'address', 'landmark',
     ]
     ordering = ['-created_at']
@@ -216,6 +216,17 @@ class LeadViewSet(ReadRights, viewsets.ModelViewSet):
         include_archived = self.request.query_params.get('include_archived', '').lower() in ('true', '1')
         if not include_archived:
             qs = qs.filter(is_archived=False)
+        if self.action == 'list':
+            # The newest call and how many there are, for the list rows.
+            calls = LeadCall.objects.filter(lead=OuterRef('pk'))
+            newest = calls.order_by('-call_timestamp')
+            qs = qs.annotate(
+                last_call_at=Subquery(newest.values('call_timestamp')[:1]),
+                last_call_outcome=Subquery(newest.values('outcome')[:1]),
+                calls_count=Coalesce(Subquery(
+                    calls.order_by().values('lead').annotate(n=Count('id')).values('n')[:1]
+                ), 0),
+            )
         return qs
 
     def create(self, request, *args, **kwargs):
@@ -695,6 +706,8 @@ class LeadCourseInterestViewSet(ReadRights, viewsets.ModelViewSet):
                 about=data.get('about', ''),
                 description=data.get('description', ''),
             )
+            # Staff adding an enquiry to a lead answers it (the website and Orbit don't).
+            lead.mark_responded()
             if recording:
                 voice_notes.record(
                     recording['file'], lead=lead, enquiry=enquiry,
@@ -1182,6 +1195,19 @@ class LeadCallViewSet(ReadRights, viewsets.ModelViewSet):
         if lead.last_contact_at is None or instance.call_timestamp > lead.last_contact_at:
             lead.last_contact_at = instance.call_timestamp
         lead.save(update_fields=['lead_score', 'last_contact_at'])
+        lead.mark_responded()
+        if instance.next_followup_at:
+            from apps.lead.call_followups import sync_call_followup
+
+            sync_call_followup(instance, self.request.user)
+
+    def perform_update(self, serializer):
+        from apps.lead.call_followups import sync_call_followup
+
+        before = (serializer.instance.next_followup_at, serializer.instance.next_action)
+        call = serializer.save()
+        if (call.next_followup_at, call.next_action) != before:
+            sync_call_followup(call, self.request.user)
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -1267,6 +1293,7 @@ class FollowUpViewSet(ReadRights, viewsets.ModelViewSet):
         branch = new_record_branch(self.request, lead, serializer.validated_data.get('branch'))
         check_assignee(serializer.validated_data.get('assigned_to'), branch, 'assigned_to')
         serializer.save(lead=lead, created_by=self.request.user, branch=branch)
+        lead.mark_responded()
 
     def perform_update(self, serializer):
         followup = serializer.instance
