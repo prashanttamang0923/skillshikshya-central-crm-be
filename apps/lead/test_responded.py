@@ -144,7 +144,7 @@ class BackfillTests(FlowTestCase):
 
         from django.apps import apps
 
-        step = import_module('apps.lead.migrations.0046_responded_and_call_followups')
+        step = import_module('apps.lead.migrations.0047_fill_responded_and_call_followups')
         step.first_answers(apps, None)
         step.calls_to_followups(apps, None)
 
