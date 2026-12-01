@@ -30,8 +30,8 @@ def send_invite_email_task(user_id, inviter_name=''):
     if user.is_superuser:
         as_what = 'an administrator'
     else:
-        role = user.groups.order_by('name').values_list('name', flat=True).first()
-        as_what = role or ''
+        roles = list(user.groups.order_by('name').values_list('name', flat=True))
+        as_what = ' and '.join(filter(None, [', '.join(roles[:-1]), roles[-1]])) if roles else ''
     link = invite_link(user)
     html_message, text = render_email('account/emails/invite_email.html', {
         'name': user.name, 'inviter': inviter_name, 'as_what': as_what,

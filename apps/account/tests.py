@@ -641,6 +641,12 @@ class InviteTests(APITestCase):
         again = self.client.get('/api/auth/invite/', {'uid': uid, 'token': token})
         self.assertEqual(again.status_code, 400)
 
+    def test_a_user_with_two_roles_gets_both(self):
+        manager = Group.objects.get(name='Branch Manager')
+        user, message = self._invite(groups=[self.role.id, manager.id])
+        self.assertEqual(set(user.groups.values_list('name', flat=True)), {self.role.name, 'Branch Manager'})
+        self.assertIn(f'as Branch Manager and {self.role.name}', message.body)
+
     def test_administrator_invite_says_so(self):
         _, message = self._invite(is_admin=True)
         self.assertIn('as an administrator', message.body)
@@ -749,6 +755,10 @@ class SessionCookieTests(APITestCase):
 
     def test_bad_refresh_token_is_refused(self):
         self.client.cookies['refresh_token'] = 'not-a-token'
+        self.assertEqual(self._refresh().status_code, 401)
+
+    def test_a_deleted_account_is_signed_out(self):
+        User.objects.filter(email='session@test.com').delete()
         self.assertEqual(self._refresh().status_code, 401)
 
     def test_used_refresh_token_is_refused(self):
