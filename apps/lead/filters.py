@@ -151,6 +151,8 @@ class LeadFilter(django_filters.FilterSet):
     )
     # valid_phone=true: only leads with a valid number; false: only those without one.
     valid_phone = django_filters.BooleanFilter(method='filter_valid_phone')
+    # responded=false: the New tab, leads nobody has answered yet (Lead.responded_at).
+    responded = django_filters.BooleanFilter(field_name='responded_at', lookup_expr='isnull', exclude=True)
 
     def filter_enrollment_status(self, queryset, name, value):
         return queryset.filter(has_enrollment_in(value, self.request))

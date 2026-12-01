@@ -259,6 +259,9 @@ class Lead(models.Model):
     )
     next_followup_at = models.DateTimeField(null=True, blank=True)
     last_contact_at = models.DateTimeField(null=True, blank=True)
+    # When someone first answered the lead: logged a call, set a follow-up or
+    # added an enquiry. Leads without it make the New tab of the lead list.
+    responded_at = models.DateTimeField(null=True, blank=True, db_index=True)
     notes = models.TextField(null=True, blank=True)
     tags = models.ManyToManyField(LeadTag, blank=True, related_name='leads')
     is_converted = models.BooleanField(default=False)
@@ -361,6 +364,14 @@ class Lead(models.Model):
             self._record_changes(kwargs.get('update_fields'))
         self._original_status_id = self.status_id
         self._original_assigned_counselor_id = self.assigned_counselor_id
+
+    def mark_responded(self, when=None):
+        """Note the first answer to the lead (a call, a follow-up or an enquiry added by staff)."""
+        if self.responded_at is not None:
+            return
+        when = when or timezone.now()
+        type(self)._base_manager.filter(pk=self.pk, responded_at__isnull=True).update(responded_at=when)
+        self.responded_at = when
 
     def sync_followup_dates(self):
         """Keep the next follow-up and last contacted dates in step with the follow-ups.
@@ -1307,6 +1318,10 @@ class FollowUp(models.Model):
     )
     reminder_at = models.DateTimeField(null=True, blank=True)
     reminder_sent = models.BooleanField(default=False)
+    # Set when the follow-up came from a logged call's "next follow-up".
+    call = models.ForeignKey(
+        'lead.LeadCall', on_delete=models.SET_NULL, null=True, blank=True, related_name='followups',
+    )
     status = models.CharField(
         max_length=10, choices=Status.choices, default=Status.PENDING,
     )
