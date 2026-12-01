@@ -936,12 +936,15 @@ class GlobalFollowUpSerializer(serializers.ModelSerializer):
     enrollment_course_name = serializers.CharField(
         source='enrollment.course.name', read_only=True, default=None,
     )
+    lead_course_name = serializers.CharField(
+        source='lead.primary_course.name', read_only=True, default=None,
+    )
     due = serializers.SerializerMethodField()
 
     class Meta:
         model = FollowUp
         fields = [
-            'id', 'lead', 'lead_name', 'lead_phone',
+            'id', 'lead', 'lead_name', 'lead_phone', 'lead_course_name',
             'assigned_to', 'assigned_to_name',
             'scheduled_at', 'due', 'purpose', 'status',
             'enrollment', 'enrollment_course_name',

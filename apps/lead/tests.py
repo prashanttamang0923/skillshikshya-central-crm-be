@@ -1851,9 +1851,48 @@ class FollowUpAndPaymentListTests(SeatTestBase):
         self.assertEqual([r['due'] for r in rows['results']], ['overdue', 'today', 'upcoming'])
 
         summary = self.client.get('/api/followups/summary/', {'open': 'true'}).data
-        self.assertEqual(summary, {'overdue': 1, 'today': 1, 'upcoming': 1, 'total': 3})
+        self.assertEqual(
+            summary, {'overdue': 1, 'today': 1, 'tomorrow': 1, 'upcoming': 1, 'total': 3},
+        )
         everything = self.client.get('/api/followups/summary/').data
         self.assertEqual(everything['overdue'], 2)
+
+    def test_follow_ups_filter_tomorrow_and_by_day(self):
+        from datetime import timedelta as td
+        from zoneinfo import ZoneInfo
+        from apps.lead.filters import nepal_today_bounds
+
+        start, end = nepal_today_bounds()
+        lead = Lead.objects.create(full_name='Hari Rai', phone='9811111111')
+        today = FollowUp.objects.create(lead=lead, scheduled_at=start + td(hours=23))
+        tomorrow = FollowUp.objects.create(lead=lead, scheduled_at=end + td(minutes=5))
+        later = FollowUp.objects.create(lead=lead, scheduled_at=end + td(days=1, minutes=5))
+
+        def ids(**params):
+            data = self.client.get('/api/followups/', {'ordering': 'scheduled_at', **params}).data
+            return [r['id'] for r in data['results']]
+
+        self.assertEqual(ids(due='tomorrow'), [tomorrow.id])
+        self.assertEqual(ids(due='upcoming'), [tomorrow.id, later.id])
+        nepal = ZoneInfo('Asia/Kathmandu')
+        self.assertEqual(ids(date=start.astimezone(nepal).date().isoformat()), [today.id])
+        self.assertEqual(ids(date=end.astimezone(nepal).date().isoformat()), [tomorrow.id])
+
+    def test_follow_ups_filter_by_course(self):
+        asked = Lead.objects.create(full_name='Asked', phone='9811111112')
+        LeadCourseInterest.objects.create(lead=asked, course=self.course)
+        primary = Lead.objects.create(full_name='Primary', phone='9811111113', primary_course=self.course)
+        other = Lead.objects.create(full_name='Other', phone='9811111114', primary_course=self.other_course)
+        now = timezone.now()
+        by_interest = FollowUp.objects.create(lead=asked, scheduled_at=now)
+        by_primary = FollowUp.objects.create(lead=primary, scheduled_at=now)
+        FollowUp.objects.create(lead=other, scheduled_at=now)
+
+        data = self.client.get('/api/followups/', {'course': self.course.id}).data
+        self.assertEqual(sorted(r['id'] for r in data['results']), sorted([by_interest.id, by_primary.id]))
+        names = {r['id']: r['lead_course_name'] for r in data['results']}
+        self.assertEqual(names[by_primary.id], 'Python')
+        self.assertIsNone(names[by_interest.id])
 
     def test_payments_search_and_summary_cover_every_page(self):
         enrollment = self._enroll(self.batch)
@@ -4819,3 +4858,39 @@ class MoneyNeedsPaymentRightTests(SeatTestBase):
         )
         self.client.force_authenticate(clerk)
         self.assertIsNone(self.client.get(url).data['total_paid'])
+
+
+class ValidPhoneFilterTests(APITestCase):
+    """The lead list can show only leads with a valid Nepal mobile number."""
+
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            email='phones@test.com', name='Admin', password='pass', is_staff=True,
+        )
+        self.client.force_authenticate(self.admin)
+        good = ['+9779812345678', '9812345678', '9712345678', '+9779712345678',
+                '9779812345678', '+977 9812345678', '977 9812345678', '+977-981-234-5678',
+                '98 1234 5678', '981-234-5678']
+        bad = ['9612345678', '981234567', '98123456789', '+9779612345678', '014412345',
+               '+919812345678', '+977 (98) 12345678', '98.1234.5678', '', None]
+        self.good = {Lead.objects.create(full_name=f'Good {n}', phone=p).id for n, p in enumerate(good)}
+        self.bad = {Lead.objects.create(full_name=f'Bad {n}', phone=p).id for n, p in enumerate(bad)}
+
+    def _ids(self, **params):
+        data = self.client.get('/api/leads/', {'page_size': 100, **params}).data
+        return {r['id'] for r in data['results']}
+
+    def test_valid_phone_true_keeps_only_nepal_mobiles(self):
+        self.assertEqual(self._ids(valid_phone='true'), self.good)
+
+    def test_valid_phone_false_lists_the_others(self):
+        self.assertEqual(self._ids(valid_phone='false'), self.bad)
+
+    def test_without_the_filter_every_lead_is_listed(self):
+        self.assertEqual(self._ids(), self.good | self.bad)
+
+    def test_summary_counts_only_valid_numbers_when_asked(self):
+        everyone = self.client.get('/api/leads/summary/').data
+        valid = self.client.get('/api/leads/summary/', {'valid_phone': 'true'}).data
+        self.assertEqual(everyone['new_this_week'], len(self.good) + len(self.bad))
+        self.assertEqual(valid['new_this_week'], len(self.good))

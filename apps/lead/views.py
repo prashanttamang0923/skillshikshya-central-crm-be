@@ -294,9 +294,14 @@ class LeadViewSet(ReadRights, viewsets.ModelViewSet):
         Days and months are Nepal days and months. A follow-up is the lead's
         next pending one, of the branch the user sees (as in the follow-up list).
         """
-        from apps.lead.filters import has_enrollment_in, nepal_today_bounds, viewer_branch_id
+        from apps.lead.filters import (
+            has_enrollment_in, nepal_today_bounds, valid_phone_leads, viewer_branch_id,
+        )
 
         visible = LeadBranchFilterBackend().filter_queryset(request, self.get_queryset(), self)
+        # valid_phone=true: count only the leads the list shows by default.
+        if request.query_params.get('valid_phone', '').lower() in ('true', '1'):
+            visible = valid_phone_leads(visible)
         pending = visible.filter(has_enrollment_in(Enrollment.Status.PENDING, request))
         # One row per lead: the branch filter can join enquiries.
         leads = Lead.objects.filter(pk__in=visible.values('pk'))
@@ -472,7 +477,7 @@ class GlobalFollowUpViewSet(ReadRights, viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         return FollowUp.objects.select_related(
-            'lead', 'assigned_to', 'branch', 'enrollment__course',
+            'lead', 'lead__primary_course', 'assigned_to', 'branch', 'enrollment__course',
         )
 
     def get_permissions(self):
@@ -487,9 +492,11 @@ class GlobalFollowUpViewSet(ReadRights, viewsets.ReadOnlyModelViewSet):
 
         bounds = nepal_today_bounds()
         counts = self.filter_queryset(self.get_queryset()).aggregate(**{
-            bucket: Count('id', filter=due_q(bucket, bounds)) for bucket in DUE_BUCKETS
+            bucket: Count('id', filter=due_q(bucket, bounds)) for bucket in (*DUE_BUCKETS, 'tomorrow')
         })
-        return Response({**counts, 'total': sum(counts.values())})
+        # Tomorrow is part of upcoming.
+        total = sum(counts[bucket] for bucket in DUE_BUCKETS)
+        return Response({**counts, 'total': total})
 
 
 class GlobalEnrollmentViewSet(ReadRights, viewsets.ReadOnlyModelViewSet):
