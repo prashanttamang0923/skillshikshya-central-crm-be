@@ -2,7 +2,7 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import django_filters
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import CharField, Exists, F, Func, OuterRef, Q, Value
 from django.utils import timezone
 
 from apps.global_config.filters import picked_branch_id
@@ -109,6 +109,26 @@ def has_enrollment_in(status, request=None):
     return Exists(enrollments)
 
 
+# A Nepal mobile number: 10 digits starting with 98 or 97, with or without
+# 977 / +977 in front. Spaces and dashes anywhere are ignored.
+VALID_PHONE_RE = r'^(\+?977)?9[78][0-9]{8}$'
+
+
+def with_phone_digits(queryset):
+    """The leads with `phone_digits`: the phone without spaces and dashes."""
+    return queryset.annotate(phone_digits=Func(
+        F('phone'), Value(r'[[:space:]-]'), Value(''), Value('g'),
+        function='regexp_replace', output_field=CharField(),
+    ))
+
+
+def valid_phone_leads(queryset, valid=True):
+    """Only the leads with a valid number (valid=False: only those without one)."""
+    queryset = with_phone_digits(queryset)
+    q = Q(phone_digits__regex=VALID_PHONE_RE)
+    return queryset.filter(q) if valid else queryset.filter(~q | Q(phone__isnull=True))
+
+
 class LeadFilter(django_filters.FilterSet):
     full_name = django_filters.CharFilter(lookup_expr='icontains')
     phone = django_filters.CharFilter(lookup_expr='icontains')
@@ -129,9 +149,16 @@ class LeadFilter(django_filters.FilterSet):
     enrollment_status = django_filters.ChoiceFilter(
         choices=Enrollment.Status.choices, method='filter_enrollment_status',
     )
+    # valid_phone=true: only leads with a valid number; false: only those without one.
+    valid_phone = django_filters.BooleanFilter(method='filter_valid_phone')
 
     def filter_enrollment_status(self, queryset, name, value):
         return queryset.filter(has_enrollment_in(value, self.request))
+
+    def filter_valid_phone(self, queryset, name, value):
+        if value is None:
+            return queryset
+        return valid_phone_leads(queryset, value)
 
     class Meta:
         model = Lead
@@ -242,11 +269,14 @@ def due_q(bucket, bounds):
     return {
         'overdue': Q(scheduled_at__lt=start),
         'today': Q(scheduled_at__gte=start, scheduled_at__lt=end),
+        'tomorrow': Q(scheduled_at__gte=end, scheduled_at__lt=end + timedelta(days=1)),
         'upcoming': Q(scheduled_at__gte=end),
     }[bucket]
 
 
 DUE_BUCKETS = ('overdue', 'today', 'upcoming')
+# Tomorrow is part of upcoming, so it is a filter and a count, not a bucket.
+DUE_CHOICES = ('overdue', 'today', 'tomorrow', 'upcoming')
 OPEN_FOLLOWUP = Q(status__in=[FollowUp.Status.PENDING, FollowUp.Status.MISSED])
 
 
@@ -258,8 +288,13 @@ class FollowUpFilter(django_filters.FilterSet):
     # open=true: still to do (pending or missed); false: completed or cancelled.
     open = django_filters.BooleanFilter(method='filter_open')
     due = django_filters.ChoiceFilter(
-        choices=[(b, b.title()) for b in DUE_BUCKETS], method='filter_due',
+        choices=[(b, b.title()) for b in DUE_CHOICES], method='filter_due',
     )
+    # date=YYYY-MM-DD: follow-ups on that Nepal day.
+    date = django_filters.DateFilter(method='filter_date')
+    # course=<id>: follow-ups of leads asking about that course, and payment
+    # follow-ups for it.
+    course = django_filters.NumberFilter(method='filter_course')
 
     def filter_payment(self, queryset, name, value):
         if value is None:
@@ -273,6 +308,16 @@ class FollowUpFilter(django_filters.FilterSet):
 
     def filter_due(self, queryset, name, value):
         return queryset.filter(due_q(value, nepal_today_bounds()))
+
+    def filter_date(self, queryset, name, value):
+        start = datetime.combine(value, time.min, tzinfo=NEPAL)
+        return queryset.filter(scheduled_at__gte=start, scheduled_at__lt=start + timedelta(days=1))
+
+    def filter_course(self, queryset, name, value):
+        asked = LeadCourseInterest.objects.filter(lead=OuterRef('lead'), course_id=value)
+        return queryset.filter(
+            Q(lead__primary_course_id=value) | Q(enrollment__course_id=value) | Exists(asked)
+        )
 
     class Meta:
         model = FollowUp
