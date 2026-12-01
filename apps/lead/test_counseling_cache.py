@@ -192,7 +192,9 @@ class WebhookTests(APITestCase):
             second = self.post(signed(self.body))
         self.assertEqual((first.status_code, second.status_code), (204, 204))
         self.assertIsNone(cache.get(counseling._key(cfg)))
-        queued.assert_called_once_with(countdown=3)
+        from apps.workspace.context import default_workspace_id
+
+        queued.assert_called_once_with((default_workspace_id(),), countdown=3)
 
     def test_bad_signatures_are_refused(self):
         with mock.patch('apps.lead.tasks.refresh_counseling_bookings.apply_async') as queued:

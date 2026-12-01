@@ -231,7 +231,9 @@ class RunSyncTests(TestCase):
         self.assertIsNone(cache.get(LOCK_KEY))
 
     def test_one_run_at_a_time(self):
-        cache.add(LOCK_KEY, 1, 60)
+        from apps.workspace.context import default_workspace_id
+
+        cache.add(f'{LOCK_KEY}:{default_workspace_id()}', 1, 60)
         fake = FakeOrbitChat([contact(1)])
         self.assertEqual(self.run_with(fake), {'status': 'busy'})
         self.assertEqual(fake.calls, [])

@@ -507,7 +507,10 @@ def counselor_performance_report(request):
     if error:
         return {'error': error}
 
-    counselors = User.objects.filter(assigned_leads__isnull=False).distinct()
+    # Through Lead.objects, so only counselors with leads in this workspace.
+    counselors = User.objects.filter(
+        pk__in=Lead.objects.filter(assigned_counselor__isnull=False).values('assigned_counselor'),
+    )
 
     results = []
     for counselor in counselors:

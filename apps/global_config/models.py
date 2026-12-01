@@ -1,13 +1,17 @@
 """Settings saved from the CRM's Settings page (Cloud storage, Email, TidyCal).
 
-Each is one row (pk=1). While no row exists the CRM keeps using the values
-from the server's .env file; once an admin saves the page, the row wins.
-Secrets are stored encrypted (see secrets.py) and never sent back to the browser.
+Shared settings are one row (pk=1). Email and TidyCal are one row per
+workspace (WorkspaceSettings). While no row exists the default workspace
+keeps using the values from the server's .env file; once an admin saves the
+page, the row wins. Other workspaces use only what they saved. Secrets are
+stored encrypted (see secrets.py) and never sent back to the browser.
 """
 from django.conf import settings
 from django.db import models
 
 from apps.global_config.secrets import decrypt, encrypt
+from apps.workspace.context import default_workspace_id, workspace_for_new_row, workspace_or_default
+from apps.workspace.scoping import WorkspaceManager, workspace_field
 
 
 class SavedSettings(models.Model):
@@ -28,6 +32,31 @@ class SavedSettings(models.Model):
     def load(cls):
         """The saved row, or None when the page was never saved."""
         return cls.objects.filter(pk=1).select_related('updated_by').first()
+
+
+class WorkspaceSettings(SavedSettings):
+    """Settings each workspace saves for itself: one row per workspace."""
+
+    workspace = models.OneToOneField(
+        'workspace.Workspace', on_delete=models.CASCADE, related_name='+',
+        default=workspace_for_new_row,
+    )
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        models.Model.save(self, *args, **kwargs)
+
+    @classmethod
+    def load(cls):
+        """The current workspace's row, or None when it never saved the page."""
+        return cls.objects.filter(workspace_id=workspace_or_default()).select_related('updated_by').first()
+
+
+def uses_env_fallback():
+    """Only the default workspace falls back to the server's .env values."""
+    return workspace_or_default() == default_workspace_id()
 
 
 class StorageSettings(SavedSettings):
@@ -53,7 +82,7 @@ class StorageSettings(SavedSettings):
         self.secret_access_key_encrypted = encrypt(value)
 
 
-class EmailSettings(SavedSettings):
+class EmailSettings(WorkspaceSettings):
     """SMTP server the CRM sends email through."""
 
     class Security(models.TextChoices):
@@ -82,7 +111,7 @@ class EmailSettings(SavedSettings):
         self.password_encrypted = encrypt(value)
 
 
-class TidyCalSettings(SavedSettings):
+class TidyCalSettings(WorkspaceSettings):
     """TidyCal: the account whose bookings show on the Online counseling page.
 
     With a team set, the page shows only that team's bookings. With live
@@ -144,6 +173,9 @@ class EmailLog(models.Model):
     The body is kept so staff can see what went out. A Teams sign-in email is
     kept with the password hidden.
     """
+
+    workspace = workspace_field()
+    objects = WorkspaceManager()
 
     class Kind(models.TextChoices):
         LEAD_ASSIGNED = 'lead_assigned', 'Lead assigned'

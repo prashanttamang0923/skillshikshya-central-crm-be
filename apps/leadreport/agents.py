@@ -20,6 +20,7 @@ from django.db.models import (
 from django.db.models.functions import Coalesce, TruncDate, TruncMonth
 from django.utils import timezone
 
+from apps.workspace.access import can_open_q
 from apps.lead.models import Adjustment, Enrollment, EnrollmentHistory, FollowUp, Lead, Payment
 from apps.leadreport.services import _branch_scope, _resolve_date_range
 
@@ -349,9 +350,9 @@ def agent_sales_report(request):
     figures = _figures(scope)
     users = User.objects.filter(
         Q(pk__in=[a for a in figures if a is not None])
-        | Q(is_active=True, is_staff=False, is_superuser=False,
-            **({'branch_id': scope.branch_id} if scope.branch_id else {})),
-    ).select_related('branch')
+        | (Q(is_active=True, is_staff=False, is_superuser=False,
+             **({'branch_id': scope.branch_id} if scope.branch_id else {})) & can_open_q()),
+    ).distinct().select_related('branch')
     results = []
     totals = {}
     for user in users:

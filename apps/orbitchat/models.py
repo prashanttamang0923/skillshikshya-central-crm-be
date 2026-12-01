@@ -9,11 +9,12 @@ contact is never turned into a lead twice.
 """
 from django.db import models
 
-from apps.global_config.models import SavedSettings
+from apps.global_config.models import WorkspaceSettings
 from apps.global_config.secrets import decrypt, encrypt
+from apps.workspace.scoping import WorkspaceManager, workspace_field
 
 
-class OrbitChatSettings(SavedSettings):
+class OrbitChatSettings(WorkspaceSettings):
     email = models.CharField(max_length=255, blank=True)
     password_encrypted = models.TextField(blank=True)
     # New leads go here; without one, to the website leads' branch.
@@ -43,7 +44,11 @@ class OrbitChatSettings(SavedSettings):
 class OrbitChatContact(models.Model):
     """An Orbit chat contact the sync has handled, and the lead it went to."""
 
-    orbit_id = models.CharField(max_length=64, unique=True)
+    workspace = workspace_field()
+    objects = WorkspaceManager()
+
+    # Orbit's contact id; each workspace has its own Orbit chat account.
+    orbit_id = models.CharField(max_length=64)
     lead = models.ForeignKey(
         'lead.Lead', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
     )
@@ -53,6 +58,9 @@ class OrbitChatContact(models.Model):
 
     class Meta:
         db_table = 'orbitchat_contacts'
+        constraints = [
+            models.UniqueConstraint(fields=['workspace', 'orbit_id'], name='orbitchat_contact_once_per_workspace'),
+        ]
 
     def __str__(self):
         return self.orbit_id

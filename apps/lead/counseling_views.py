@@ -144,7 +144,18 @@ def tidycal_webhook(request):
     secret. With live updates off the answer is 410 Gone, which turns a
     leftover webhook off at TidyCal. The cached bookings are dropped and read again a few seconds later
     (once for a burst of posts). TidyCal needs a 2xx within 10 seconds.
+    Each workspace's webhook says which workspace it is for (?workspace=);
+    one without it is the default workspace's.
     """
+    from apps.workspace.context import set_workspace, workspace_or_default
+    from apps.workspace.models import Workspace
+
+    slug = request.GET.get('workspace', '')
+    if slug:
+        workspace_id = Workspace.objects.filter(slug=slug).values_list('id', flat=True).first()
+        if workspace_id is None:
+            return HttpResponse(status=410)
+        set_workspace(workspace_id)  # the middleware puts it back after the request
     row = TidyCalSettings.load()
     if row is None or not row.webhook_id:
         return HttpResponse(status=410)  # live updates are off: TidyCal turns the webhook off
@@ -157,7 +168,7 @@ def tidycal_webhook(request):
         from apps.lead.tasks import refresh_counseling_bookings
 
         try:
-            refresh_counseling_bookings.apply_async(countdown=REFRESH_DELAY)
+            refresh_counseling_bookings.apply_async((workspace_or_default(),), countdown=REFRESH_DELAY)
         except Exception:  # noqa: BLE001 - the next page visit reads them instead
             logger.exception('Could not queue the TidyCal bookings refresh.')
     return HttpResponse(status=204)

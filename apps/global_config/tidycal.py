@@ -21,7 +21,7 @@ import requests
 from django.conf import settings
 from django.core.cache import cache
 
-from apps.global_config.models import TidyCalSettings
+from apps.global_config.models import TidyCalSettings, uses_env_fallback
 
 BASE_URL = 'https://tidycal.com/api'
 TIMEOUT = (5, 20)  # seconds to connect, seconds to answer
@@ -57,7 +57,7 @@ def tidycal_config():
             team_id=saved.team_id, team_name=saved.team_name,
             live_updates=bool(saved.webhook_id),
         )
-    token = getattr(settings, 'TIDYCAL_API_TOKEN', '')
+    token = getattr(settings, 'TIDYCAL_API_TOKEN', '') if uses_env_fallback() else ''
     return TidyCalConfig(api_token=token, source='server' if token else 'none')
 
 

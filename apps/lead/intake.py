@@ -6,6 +6,8 @@ name that matches no course is kept on the enquiry as text; the intake never
 makes new courses. New leads go to the LEAD_INTAKE_BRANCH_CODE branch, and a
 source name the CRM doesn't have yet is added. visited_office (yes/no) says the
 form was filled at the office; a yes also marks a lead found by phone.
+workspace (a slug, in the body or the query string) picks the workspace the
+lead lands in; without it, the default workspace (B2C).
 """
 import hmac
 
@@ -22,6 +24,8 @@ from apps.lead.enquiries import add_enquiry, open_enquiry_for
 from apps.lead.models import LeadCourseInterest, LeadSource, Lead
 from apps.lead.phones import phone_matches
 from apps.course.matching import match_or_create_course
+from apps.workspace.context import default_workspace_id, use_workspace
+from apps.workspace.models import Workspace
 
 
 def _course_names(data):
@@ -91,6 +95,18 @@ def lead_intake(request):
     if not token_ok(request):
         return Response({'detail': 'Not allowed.'}, status=status.HTTP_403_FORBIDDEN)
     data = request.data
+
+    slug = str(data.get('workspace') or request.query_params.get('workspace') or '').strip()
+    workspace_id = default_workspace_id()
+    if slug:
+        workspace_id = Workspace.objects.filter(slug=slug).values_list('id', flat=True).first()
+        if workspace_id is None:
+            return Response({'workspace': ['Unknown workspace.']}, status=status.HTTP_400_BAD_REQUEST)
+    with use_workspace(workspace_id):
+        return _take_lead(data)
+
+
+def _take_lead(data):
 
     full_name = data.get('name') or data.get('full_name')
     if not full_name:

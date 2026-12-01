@@ -22,7 +22,7 @@ from django.conf import settings
 from django.core.mail import EmailMessage, get_connection
 from django.utils import timezone
 
-from apps.global_config.models import EmailSettings, StorageSettings
+from apps.global_config.models import EmailSettings, StorageSettings, uses_env_fallback
 
 SMTP_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 
@@ -201,6 +201,8 @@ def email_config():
             from_email=saved.from_email,
             source='saved',
         )
+    if not uses_env_fallback():
+        return EmailConfig()
     if getattr(settings, 'EMAIL_USE_SSL', False):
         security = EmailSettings.Security.SSL
     elif settings.EMAIL_USE_TLS:

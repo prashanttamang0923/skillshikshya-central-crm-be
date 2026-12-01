@@ -1,9 +1,13 @@
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
+from apps.workspace.context import workspace_for_new_row, workspace_or_default
+from apps.workspace.scoping import ByEnrollment
 
 
 class Invoice(models.Model):
+    objects = ByEnrollment()
+
     class Type(models.TextChoices):
         ENROLLMENT = 'enrollment', 'Enrollment (Course Fee)'
         PAYMENT = 'payment', 'Payment Receipt'
@@ -62,7 +66,7 @@ class Invoice(models.Model):
             # Invoices and receipts are numbered apart: INV-2026-000001, RCT-2026-000001.
             year = timezone.localdate().year
             prefix = f"{'RCT' if self.type == self.Type.PAYMENT else 'INV'}-{year}"
-            last = Invoice.objects.filter(
+            last = Invoice._base_manager.filter(
                 invoice_number__startswith=prefix,
             ).order_by('invoice_number').last()
             seq = 1
@@ -73,7 +77,11 @@ class Invoice(models.Model):
 
 
 class InvoiceEmailConfig(models.Model):
-    """Singleton row (pk=1) holding global invoice email configuration."""
+    """One row per workspace: who is copied on invoice emails, and the subject."""
+    workspace = models.OneToOneField(
+        'workspace.Workspace', on_delete=models.CASCADE, related_name='+',
+        default=workspace_for_new_row,
+    )
     cc_emails = models.JSONField(default=list, blank=True)
     subject_prefix = models.CharField(max_length=100, default='Skill Shikshya')
     is_active = models.BooleanField(default=True)
@@ -87,9 +95,5 @@ class InvoiceEmailConfig(models.Model):
 
     @classmethod
     def load(cls):
-        obj, _ = cls.objects.get_or_create(pk=1)
+        obj, _ = cls.objects.get_or_create(workspace_id=workspace_or_default())
         return obj
-
-    def save(self, *args, **kwargs):
-        self.pk = 1
-        super().save(*args, **kwargs)

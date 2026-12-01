@@ -218,7 +218,19 @@ WEBHOOK_EVENTS = ['booking.created', 'booking.cancelled', 'booking.rescheduled',
 
 
 def tidycal_webhook_url():
-    return settings.FRONTEND_URL.rstrip('/') + '/api/public/tidycal-webhook/'
+    """Where TidyCal posts for the current workspace's account.
+
+    The default workspace's address has no ?workspace=, as before workspaces.
+    """
+    from apps.workspace.context import default_workspace_id, workspace_or_default
+    from apps.workspace.models import Workspace
+
+    url = settings.FRONTEND_URL.rstrip('/') + '/api/public/tidycal-webhook/'
+    current = workspace_or_default()
+    if current == default_workspace_id():
+        return url
+    slug = Workspace.objects.filter(pk=current).values_list('slug', flat=True).first()
+    return f'{url}?workspace={slug}'
 
 
 def _forget_webhook(row, cfg):
