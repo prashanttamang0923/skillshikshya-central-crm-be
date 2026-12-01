@@ -31,7 +31,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     )
     daily_call_target_min = models.IntegerField(null=True, blank=True)
     monthly_enrollment_target = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
-    call_seconds_balance = models.IntegerField(default=0)
+    # The workspaces this user may open (admins open every one).
+    workspaces = models.ManyToManyField('workspace.Workspace', blank=True, related_name='users')
     designation = models.CharField(max_length=150, null=True, blank=True)
     phone = models.CharField(max_length=20, null=True, blank=True)
     shift_start = models.TimeField(null=True, blank=True)
@@ -68,6 +69,13 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self):
         return self.name
+
+    @property
+    def call_seconds_balance(self):
+        """Call seconds left in the current workspace (each workspace has its own)."""
+        from apps.callminutes.balances import balance_of
+
+        return balance_of(self)
 
 
 

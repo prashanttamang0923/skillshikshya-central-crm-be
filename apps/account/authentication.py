@@ -2,6 +2,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken, AuthenticationFailed
 
 from apps.account.models import branch_refusal
+from apps.workspace.access import pick_request_workspace
 
 
 class CookieJWTAuthentication(JWTAuthentication):
@@ -13,6 +14,13 @@ class CookieJWTAuthentication(JWTAuthentication):
         return user
 
     def authenticate(self, request):
+        result = self._authenticate(request)
+        if result is not None:
+            # Requests work in the workspace the app picked (X-Workspace).
+            pick_request_workspace(request, result[0])
+        return result
+
+    def _authenticate(self, request):
         raw_token = request.COOKIES.get('access_token')
         if raw_token:
             try:

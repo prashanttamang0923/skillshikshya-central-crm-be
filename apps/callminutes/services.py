@@ -3,6 +3,7 @@ from django.db import transaction
 
 from rest_framework.exceptions import ValidationError
 
+from apps.callminutes.balances import locked_balance
 from apps.callminutes.models import CallMinutesTransaction
 
 User = get_user_model()
@@ -29,31 +30,31 @@ def charge_for_call(user, duration_seconds, create_call):
     seconds = seconds_for_duration(duration_seconds)
 
     with transaction.atomic():
-        locked_user = User.objects.select_for_update().get(pk=user.pk)
-        if locked_user.call_seconds_balance < seconds:
+        balance = locked_balance(user)
+        if balance.seconds < seconds:
             raise ValidationError({
                 'detail': (
                     f'Insufficient call minutes '
                     f'(required {seconds} seconds, '
-                    f'available {locked_user.call_seconds_balance} seconds).'
+                    f'available {balance.seconds} seconds).'
                 )
             })
 
         call = create_call()
 
         if seconds:
-            locked_user.call_seconds_balance -= seconds
-            locked_user.save(update_fields=['call_seconds_balance'])
+            balance.seconds -= seconds
+            balance.save(update_fields=['seconds'])
             CallMinutesTransaction.objects.create(
-                user=locked_user,
+                user_id=user.pk,
                 amount=-seconds,
                 type=CallMinutesTransaction.Type.DEDUCTION,
-                balance_after=locked_user.call_seconds_balance,
+                balance_after=balance.seconds,
                 call=call,
             )
 
     call.seconds_used = seconds
-    call.remaining_seconds = locked_user.call_seconds_balance
+    call.remaining_seconds = balance.seconds
     return call
 
 
@@ -67,14 +68,15 @@ def add_minutes(user_id, amount_minutes, note='', created_by=None):
         raise ValidationError({'amount': ['Amount must be greater than zero.']})
 
     with transaction.atomic():
-        target = User.objects.select_for_update().get(pk=user_id)
-        target.call_seconds_balance += amount * 60
-        target.save(update_fields=['call_seconds_balance'])
+        target = User.objects.get(pk=user_id)
+        balance = locked_balance(target)
+        balance.seconds += amount * 60
+        balance.save(update_fields=['seconds'])
         txn = CallMinutesTransaction.objects.create(
             user=target,
             amount=amount * 60,
             type=CallMinutesTransaction.Type.TOPUP,
-            balance_after=target.call_seconds_balance,
+            balance_after=balance.seconds,
             note=(note or '')[:255],
             created_by=created_by,
         )

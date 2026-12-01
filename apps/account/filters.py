@@ -1,6 +1,7 @@
 import django_filters
 from django.contrib.auth.models import Group
 from apps.account.models import User
+from apps.workspace.access import can_open_q
 
 
 class UserFilter(django_filters.FilterSet):
@@ -17,6 +18,13 @@ class UserFilter(django_filters.FilterSet):
     branch__in = django_filters.BaseInFilter(field_name='branch', lookup_expr='in')
     is_active = django_filters.BooleanFilter()
     is_staff = django_filters.BooleanFilter()
+    # ?in_workspace=true - people who can open the current workspace (pickers).
+    in_workspace = django_filters.BooleanFilter(method='filter_in_workspace')
+
+    def filter_in_workspace(self, queryset, name, value):
+        if value:
+            return queryset.filter(can_open_q()).distinct()
+        return queryset
 
     class Meta:
         model = User

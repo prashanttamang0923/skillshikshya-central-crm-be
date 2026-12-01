@@ -121,6 +121,7 @@ INSTALLED_APPS = [
     'apps.lead',
     'apps.leadreport',
     'apps.orbitchat',
+    'apps.workspace',
     'apps.student',
 ]
 
@@ -131,6 +132,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'apps.workspace.middleware.WorkspaceMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]

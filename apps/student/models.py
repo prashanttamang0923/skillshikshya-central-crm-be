@@ -5,9 +5,13 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Count, Q
 from django.utils import timezone
+from apps.workspace.scoping import ByStudent, WorkspaceManager, workspace_field
 
 
 class Student(models.Model):
+    workspace = workspace_field()
+    objects = WorkspaceManager()
+
     class Gender(models.TextChoices):
         MALE = 'male', 'Male'
         FEMALE = 'female', 'Female'
@@ -82,7 +86,7 @@ class Student(models.Model):
         if not self.student_id:
             year = self.enrolled_at.year if self.enrolled_at else 2026
             prefix = f'STU-{year}'
-            last = Student.objects.filter(student_id__startswith=prefix).order_by('student_id').last()
+            last = Student._base_manager.filter(student_id__startswith=prefix).order_by('student_id').last()
             seq = 1
             if last:
                 seq = int(last.student_id.split('-')[-1]) + 1
@@ -160,6 +164,8 @@ class Student(models.Model):
 
 
 class StudentDocument(models.Model):
+    objects = ByStudent()
+
     student = models.ForeignKey(
         Student, on_delete=models.CASCADE, related_name='documents',
     )
@@ -184,6 +190,8 @@ class StudentDocument(models.Model):
 
 
 class Attendance(models.Model):
+    objects = ByStudent()
+
     class Status(models.TextChoices):
         PRESENT = 'present', 'Present'
         ABSENT = 'absent', 'Absent'
@@ -214,6 +222,8 @@ class Attendance(models.Model):
 
 class BranchMove(models.Model):
     """One row each time a student moves to another branch. Rows are only added."""
+
+    objects = ByStudent()
 
     student = models.ForeignKey(Student, on_delete=models.PROTECT, related_name='branch_moves')
     from_branch = models.ForeignKey(

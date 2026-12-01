@@ -24,6 +24,7 @@ from apps.lead.phones import phone_matches
 from apps.orbitchat.client import OrbitChatError, contacts_since, orbitchat_config
 from apps.orbitchat.contacts import read_contact
 from apps.orbitchat.models import OrbitChatContact, OrbitChatSettings
+from apps.workspace.context import workspace_or_default
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +109,9 @@ def handle_contact(raw, branch):
 
 
 def _record(error):
-    OrbitChatSettings.objects.filter(pk=1).update(last_run_at=timezone.now(), last_error=error)
+    OrbitChatSettings.objects.filter(workspace_id=workspace_or_default()).update(
+        last_run_at=timezone.now(), last_error=error,
+    )
 
 
 def run_sync(days=RECENT_DAYS):
@@ -120,7 +123,8 @@ def run_sync(days=RECENT_DAYS):
     if not cfg.ready:
         _record('Save the Orbit chat email and password.')
         return {'status': 'error', 'error': 'Save the Orbit chat email and password.'}
-    if not cache.add(LOCK_KEY, 1, LOCK_SECONDS):
+    lock = f'{LOCK_KEY}:{workspace_or_default()}'
+    if not cache.add(lock, 1, LOCK_SECONDS):
         return {'status': 'busy'}
 
     started = time.monotonic()
@@ -140,7 +144,7 @@ def run_sync(days=RECENT_DAYS):
         logger.warning('Orbit chat sync stopped: %s', exc.message)
         return {'status': 'error', 'error': exc.message, **_counts(counts), 'ms': _ms(started)}
     finally:
-        cache.delete(LOCK_KEY)
+        cache.delete(lock)
 
     _record('')
     result = {'status': 'ok', **_counts(counts), 'ms': _ms(started)}

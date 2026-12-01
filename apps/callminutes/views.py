@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 
 from apps.account.models import User
+from apps.callminutes.balances import balance_subquery
 from apps.callminutes.filters import CallMinutesTransactionFilter
 from apps.callminutes.models import CallMinutesTransaction
 from apps.callminutes.serializers import (
@@ -20,6 +21,15 @@ from apps.global_config.pagination import CustomPagination
 from apps.global_config.permissions import OPEN, ReadRights, STAFF, reads
 
 DEFAULT_NESTED_LIMIT = 10
+
+
+class BalanceOrdering(OrderingFilter):
+    """?ordering=call_seconds_balance sorts by the current workspace's balance."""
+
+    def remove_invalid_fields(self, queryset, fields, view, request):
+        fields = [f.replace('call_seconds_balance', 'balance_seconds') for f in fields]
+        return super().remove_invalid_fields(queryset, fields, view, request)
+
 MAX_NESTED_LIMIT = 50
 
 
@@ -95,9 +105,9 @@ class CallBalanceListView(ReadRights, generics.ListAPIView):
     serializer_class = UserCallBalanceSerializer
     pagination_class = CustomPagination
     permission_classes = [IsAdminUser]
-    filter_backends = [SearchFilter, OrderingFilter]
+    filter_backends = [SearchFilter, BalanceOrdering]
     search_fields = ['name', 'email']
-    ordering_fields = ['name', 'email', 'call_seconds_balance']
+    ordering_fields = ['name', 'email', 'balance_seconds']
     ordering = ['name']
 
     def _nested_limit(self, param):
@@ -113,6 +123,7 @@ class CallBalanceListView(ReadRights, generics.ListAPIView):
         recent_txns = CallMinutesTransaction.objects.order_by('-created_at')
         return (
             User.objects.filter(is_active=True)
+            .annotate(balance_seconds=balance_subquery())
             .prefetch_related(
                 Prefetch(
                     'call_minutes_transactions',

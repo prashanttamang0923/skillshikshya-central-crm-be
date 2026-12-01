@@ -32,7 +32,14 @@ class CallMinutesTransactionSerializer(serializers.ModelSerializer):
         return round(obj.balance_after / 60, 2)
 
 
+def _balance(obj):
+    """The list view annotates balance_seconds; otherwise ask the workspace's row."""
+    annotated = getattr(obj, 'balance_seconds', None)
+    return obj.call_seconds_balance if annotated is None else annotated
+
+
 class UserCallBalanceSerializer(serializers.ModelSerializer):
+    call_seconds_balance = serializers.SerializerMethodField()
     remaining_minutes = serializers.SerializerMethodField()
     balance_display = serializers.SerializerMethodField()
     recent_transactions = serializers.SerializerMethodField()
@@ -46,11 +53,14 @@ class UserCallBalanceSerializer(serializers.ModelSerializer):
             'recent_transactions', 'recent_topups',
         ]
 
+    def get_call_seconds_balance(self, obj):
+        return _balance(obj)
+
     def get_remaining_minutes(self, obj):
-        return obj.call_seconds_balance // 60
+        return _balance(obj) // 60
 
     def get_balance_display(self, obj):
-        balance = obj.call_seconds_balance
+        balance = _balance(obj)
         return f'{balance // 60}:{str(balance % 60).zfill(2)}'
 
     def _recent(self, obj, attr):

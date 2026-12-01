@@ -5,6 +5,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from apps.branch.models import Branch
+from apps.callminutes.balances import set_balance
 from apps.callminutes.models import CallMinutesTransaction
 from apps.lead.models import Lead, LeadCall
 
@@ -16,13 +17,11 @@ class CallMinutesBase(APITestCase):
         self.admin = User.objects.create_user(
             email='admin@test.com', name='Admin', password='pass', is_staff=True,
         )
-        self.admin.call_seconds_balance = 100 * 60  # 100 minutes
-        self.admin.save()
+        set_balance(self.admin, 100 * 60)  # 100 minutes
         self.counselor = User.objects.create_user(
             email='c@test.com', name='Counselor', password='pass',
         )
-        self.counselor.call_seconds_balance = 10 * 60  # 10 minutes
-        self.counselor.save()
+        set_balance(self.counselor, 10 * 60)  # 10 minutes
         self.branch = Branch.objects.create(name='Kathmandu', code='KTM')
         self.lead = Lead.objects.create(
             full_name='Test Lead', phone='9800000009', branch=self.branch,
@@ -83,8 +82,7 @@ class CallDeductionTests(CallMinutesBase):
 
     def test_partial_minute_not_rounded_up(self):
         # 9 min 30 sec -> charges exactly 570s, not 600s
-        self.counselor.call_seconds_balance = 100 * 60
-        self.counselor.save()
+        set_balance(self.counselor, 100 * 60)
         response = self._post_call({'duration_seconds': 570})
         self.assertEqual(response.data['seconds_used'], 570)
         self.assertEqual(response.data['remaining_seconds'], 100 * 60 - 570)
@@ -109,8 +107,7 @@ class CallDeductionTests(CallMinutesBase):
         self.assertEqual(self.counselor.call_seconds_balance, 555)
 
     def test_insufficient_balance_blocks_call(self):
-        self.counselor.call_seconds_balance = 0
-        self.counselor.save()
+        set_balance(self.counselor, 0)
         count_before = LeadCall.objects.count()
 
         # a call longer than the balance is rejected...
@@ -289,8 +286,7 @@ class FlexibleDurationAPITests(CallDeductionTests):
         )
 
     def test_duration_input_4_19(self):
-        self.counselor.call_seconds_balance = 100 * 60
-        self.counselor.save()
+        set_balance(self.counselor, 100 * 60)
         response = self._post_with_input('4:19')
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data['duration_seconds'], 259)
@@ -299,8 +295,7 @@ class FlexibleDurationAPITests(CallDeductionTests):
         self.assertEqual(response.data['remaining_seconds'], 100 * 60 - 259)
 
     def test_duration_input_dot_and_leading_zero(self):
-        self.counselor.call_seconds_balance = 100 * 60
-        self.counselor.save()
+        set_balance(self.counselor, 100 * 60)
         for fmt in ('4.19', '04:19', '4m19s'):
             response = self._post_with_input(fmt)
             self.assertEqual(response.status_code, 201, msg=fmt)
@@ -348,8 +343,7 @@ class CallBalanceListTests(APITestCase):
         self.counselor = User.objects.create_user(
             email='cb@test.com', name='Counselor Bal', password='x',
         )
-        self.counselor.call_seconds_balance = 6000
-        self.counselor.save()
+        set_balance(self.counselor, 6000)
         CallMinutesTransaction.objects.create(
             user=self.counselor, amount=6000, type='topup',
             balance_after=6000,
@@ -358,8 +352,7 @@ class CallBalanceListTests(APITestCase):
             user=self.counselor, amount=-259, type='deduction',
             balance_after=5741,
         )
-        self.counselor.call_seconds_balance = 5741
-        self.counselor.save(update_fields=['call_seconds_balance'])
+        set_balance(self.counselor, 5741)
 
     def test_staff_can_list_all_active_users_with_nested(self):
         self.client.force_authenticate(self.staff)

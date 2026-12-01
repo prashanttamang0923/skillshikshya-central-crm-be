@@ -3,6 +3,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils import timezone
+from apps.workspace.scoping import ByCourse, ByCourseBatch, WorkspaceManager, workspace_field
 
 
 def _generate_course_prefix(course_name):
@@ -12,6 +13,9 @@ def _generate_course_prefix(course_name):
 
 
 class Course(models.Model):
+    workspace = workspace_field()
+    objects = WorkspaceManager()
+
     class CourseType(models.TextChoices):
         COURSE = 'course', 'Course'
         MASTER_CLASS = 'master_class', 'Master Class'
@@ -55,6 +59,9 @@ class Course(models.Model):
 
 
 class CourseCategory(models.Model):
+    workspace = workspace_field()
+    objects = WorkspaceManager()
+
     name = models.CharField(max_length=255)
     description = models.TextField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
@@ -83,6 +90,9 @@ class Batch(models.Model):
     start_time and end_time are a time of day, on the same day. Older shifts
     may have only the time written in description.
     """
+
+    workspace = workspace_field()
+    objects = WorkspaceManager()
 
     name = models.CharField(max_length=100)
     description = models.TextField(null=True, blank=True)
@@ -119,6 +129,8 @@ class Batch(models.Model):
 
 
 class CourseBatch(models.Model):
+    objects = ByCourse()
+
     class Mode(models.TextChoices):
         PHYSICAL = 'physical', 'Physical'
         ONLINE = 'online', 'Online'
@@ -170,7 +182,7 @@ class CourseBatch(models.Model):
         if not self.coursebatch_id:
             prefix = _generate_course_prefix(self.course.name if self.course else '')
             year = timezone.now().year
-            last = CourseBatch.objects.filter(
+            last = CourseBatch._base_manager.filter(
                 coursebatch_id__startswith=f'{prefix}-{year}-'
             ).order_by('coursebatch_id').last()
             if last:
@@ -217,6 +229,8 @@ class BatchCost(models.Model):
     Rows are only ever added. A wrong cost is voided with a reason
     (services.void_cost) and a new one added; it is never edited or deleted.
     """
+
+    objects = ByCourseBatch()
 
     class Kind(models.TextChoices):
         TRAINER = 'trainer', 'Trainer'
@@ -285,6 +299,8 @@ class BatchClosing(models.Model):
     apps.course.money). The newest close row of a closed batch holds its
     figures at close. Rows are only ever added.
     """
+
+    objects = ByCourseBatch()
 
     class Kind(models.TextChoices):
         CLOSE = 'close', 'Closed'

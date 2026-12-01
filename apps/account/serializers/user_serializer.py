@@ -1,6 +1,9 @@
 from rest_framework import serializers
 from apps.account.models import User
 from apps.account.tokens import sign_out_everywhere
+from apps.workspace.access import open_workspace_ids, open_workspaces
+from apps.workspace.context import workspace_or_default
+from apps.workspace.serializers import WorkspaceSerializer
 
 
 def _is_admin(user):
@@ -13,13 +16,14 @@ class UserSerializer(serializers.ModelSerializer):
     is_admin = serializers.BooleanField(write_only=True, required=False)
     user_permissions = serializers.SerializerMethodField()
     branch_name = serializers.CharField(source='branch.name', read_only=True)
+    call_seconds_balance = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = User
         fields = '__all__'
         read_only_fields = [
             'is_staff', 'is_superuser', 'user_permissions', 'last_login', 'created_at', 'updated_at',
-            'call_seconds_balance', 'email_verified',
+            'email_verified',
         ]
 
     def get_user_permissions(self, obj):
@@ -70,11 +74,17 @@ class UserSerializer(serializers.ModelSerializer):
         if target is not None and target.is_staff:
             raise serializers.ValidationError('Only staff can change a staff user.')
         if target is not None and target.pk == actor.pk:
-            for field in ('groups', 'branch', 'is_active'):
+            for field in ('groups', 'branch', 'is_active', 'workspaces'):
                 if field in attrs:
                     raise serializers.ValidationError(
-                        {field: ['You can’t change your own roles, branch or active state.']}
+                        {field: ['You can’t change your own roles, branch, workspaces or active state.']}
                     )
+        allowed = set(open_workspace_ids(actor))
+        for workspace in attrs.get('workspaces') or []:
+            if workspace.id not in allowed:
+                raise serializers.ValidationError(
+                    {'workspaces': [f'You can’t give access to {workspace.name}: you can’t open it yourself.']}
+                )
         mine = actor.get_all_permissions()
         for group in attrs.get('groups') or []:
             rights = {
@@ -97,21 +107,27 @@ class UserSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         """A new user is invited: they confirm their email and set their own password."""
         groups = validated_data.pop('groups', [])
+        # Without a choice, a new user works in the workspace they were added from.
+        workspaces = validated_data.pop('workspaces', None) or [workspace_or_default()]
         validated_data.pop('password', None)
         user = User(**validated_data, email_verified=False)
         user.set_unusable_password()
         user.save()
         if groups:
             user.groups.set(groups)
+        user.workspaces.set(workspaces)
         return user
 
     def update(self, instance, validated_data):
         groups = validated_data.pop('groups', None)
+        workspaces = validated_data.pop('workspaces', None)
         password = validated_data.pop('password', None)
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         if groups is not None:
             instance.groups.set(groups)
+        if workspaces is not None:
+            instance.workspaces.set(workspaces)
         if password:
             instance.set_password(password)
         instance.save()
@@ -123,10 +139,18 @@ class UserSerializer(serializers.ModelSerializer):
 class UserMiniSerializer(serializers.ModelSerializer):
     user_permissions = serializers.SerializerMethodField()
     branch_name = serializers.CharField(source='branch.name', read_only=True)
+    # The workspaces this user may open, for the switcher.
+    open_workspaces = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ['id', 'name', 'email', 'is_staff', 'is_superuser', 'branch', 'branch_name', 'groups', 'user_permissions']
+        fields = [
+            'id', 'name', 'email', 'is_staff', 'is_superuser', 'branch', 'branch_name', 'groups',
+            'user_permissions', 'open_workspaces',
+        ]
 
     def get_user_permissions(self, obj):
         return sorted(obj.get_all_permissions())
+
+    def get_open_workspaces(self, obj):
+        return WorkspaceSerializer(open_workspaces(obj), many=True).data

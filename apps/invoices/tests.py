@@ -9,6 +9,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 from django.test import override_settings
 
+from apps.callminutes.balances import set_balance
 from apps.branch.models import Branch
 from apps.course.models import Course
 from apps.invoices.models import Invoice, InvoiceEmailConfig
@@ -24,8 +25,8 @@ class InvoiceTestBase(APITestCase):
     def setUp(self):
         self.admin = User.objects.create_user(
             email='admin@test.com', name='Admin', password='pass', is_staff=True,
-            call_seconds_balance=100 * 60,
         )
+        set_balance(self.admin, 100 * 60)
         self.client.force_authenticate(self.admin)
         self.branch = Branch.objects.create(name='Kathmandu', code='KTM')
         self.course = Course.objects.create(name='Python Advanced')

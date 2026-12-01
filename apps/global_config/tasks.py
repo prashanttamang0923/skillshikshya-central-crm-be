@@ -1,6 +1,7 @@
 import logging
 
 from celery import shared_task
+from apps.workspace.context import use_workspace
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,9 @@ def send_email_task(self, log_id):
         log.save(update_fields=['status', 'error'])
         return
     try:
-        deliver(log)
+        # Sent through the email account of the log's workspace.
+        with use_workspace(log.workspace_id):
+            deliver(log)
     except Exception as exc:  # noqa: BLE001 - kept on the row, then retried
         log.error = error_text(exc)
         if self.request.retries >= RETRIES:

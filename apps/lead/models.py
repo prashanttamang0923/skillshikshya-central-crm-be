@@ -9,6 +9,8 @@ from django.db.models import Sum, Count, Max
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Lower
 from django.utils import timezone
+from apps.workspace.context import workspace_for_new_row, workspace_or_default
+from apps.workspace.scoping import ByEnquiry, ByEnrollment, ByLead, ByPaymentPlan, WorkspaceManager, workspace_field
 
 
 class LearningMode(models.Model):
@@ -89,6 +91,9 @@ class City(models.Model):
 
 
 class LeadSource(models.Model):
+    workspace = workspace_field()
+    objects = WorkspaceManager()
+
     name = models.CharField(max_length=255)
     description = models.TextField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
@@ -107,6 +112,9 @@ class LeadSource(models.Model):
 
 
 class Campaign(models.Model):
+    workspace = workspace_field()
+    objects = WorkspaceManager()
+
     name = models.CharField(max_length=255)
     source = models.ForeignKey(
         LeadSource, on_delete=models.SET_NULL,
@@ -130,6 +138,9 @@ class Campaign(models.Model):
 
 
 class LeadStatus(models.Model):
+    workspace = workspace_field()
+    objects = WorkspaceManager()
+
     name = models.CharField(max_length=255)
     color = models.CharField(max_length=7, default='#2563eb')
     sort_order = models.IntegerField(default=0)
@@ -149,6 +160,9 @@ class LeadStatus(models.Model):
 
 
 class LeadPriority(models.Model):
+    workspace = workspace_field()
+    objects = WorkspaceManager()
+
     name = models.CharField(max_length=255)
     color = models.CharField(max_length=7, default='#6b7280')
     sort_order = models.IntegerField(default=0)
@@ -167,6 +181,9 @@ class LeadPriority(models.Model):
 
 
 class LeadTag(models.Model):
+    workspace = workspace_field()
+    objects = WorkspaceManager()
+
     name = models.CharField(max_length=255)
     color = models.CharField(max_length=7, default='#2563eb')
     is_active = models.BooleanField(default=True)
@@ -184,6 +201,9 @@ class LeadTag(models.Model):
 
 
 class Lead(models.Model):
+    workspace = workspace_field()
+    objects = WorkspaceManager()
+
     # A lead needs at least one of name, username and phone (LeadSerializer.validate).
     full_name = models.CharField(max_length=255, blank=True, default='')
     username = models.CharField(max_length=150, null=True, blank=True)
@@ -329,7 +349,7 @@ class Lead(models.Model):
         if not self.reference_number:
             year = timezone.localdate().year
             prefix = f'LD-{year}'
-            last = Lead.objects.filter(reference_number__startswith=prefix).order_by('reference_number').last()
+            last = Lead._base_manager.filter(reference_number__startswith=prefix).order_by('reference_number').last()
             seq = 1
             if last:
                 seq = int(last.reference_number.split('-')[-1]) + 1
@@ -394,6 +414,8 @@ class LeadChange(models.Model):
     rewrite the past.
     """
 
+    objects = ByLead()
+
     class Field(models.TextChoices):
         STATUS = 'status', 'Status'
         COUNSELOR = 'counselor', 'Counselor'
@@ -432,6 +454,8 @@ class LeadCourseInterest(models.Model):
     only through apps.lead.enquiries, which saves an EnquiryStageChange row
     each time. Won is set when an enrollment for the course is confirmed.
     """
+
+    objects = ByLead()
 
     class InterestLevel(models.TextChoices):
         HIGH = 'high', 'High'
@@ -533,6 +557,8 @@ class LeadCourseInterest(models.Model):
 class EnquiryStageChange(models.Model):
     """One row each time an enquiry's stage changes. Rows are only ever added."""
 
+    objects = ByEnquiry()
+
     enquiry = models.ForeignKey(
         LeadCourseInterest, on_delete=models.CASCADE, related_name='stage_changes',
     )
@@ -564,6 +590,8 @@ class EnquiryStageChange(models.Model):
 
 
 class Enrollment(models.Model):
+    objects = ByLead()
+
     class Status(models.TextChoices):
         PENDING = 'pending', 'Pending'
         CONFIRMED = 'confirmed', 'Confirmed'
@@ -689,6 +717,8 @@ class Enrollment(models.Model):
 
 
 class Payment(models.Model):
+    objects = ByEnrollment()
+
     class Method(models.TextChoices):
         CASH = 'cash', 'Cash'
         ESEWA = 'esewa', 'eSewa'
@@ -749,6 +779,8 @@ class Adjustment(models.Model):
     a reason, instead of editing the agreed amount. See Enrollment.remaining_amount.
     """
 
+    objects = ByEnrollment()
+
     class Kind(models.TextChoices):
         EXTRA_CHARGE = 'extra_charge', 'Extra charge'
         DISCOUNT = 'discount', 'Discount'
@@ -804,6 +836,8 @@ class EnrollmentHistory(models.Model):
 
     Rows are only ever added. Editing or deleting one raises ValidationError.
     """
+
+    objects = ByEnrollment()
 
     class Action(models.TextChoices):
         CONFIRM = 'confirm', 'Confirm'
@@ -889,6 +923,8 @@ class Placement(models.Model):
     ValidationError.
     """
 
+    objects = ByEnrollment()
+
     class Kind(models.TextChoices):
         JOIN = 'join', 'Joined'
         MOVE = 'move', 'Moved'
@@ -961,6 +997,8 @@ class PaymentPlan(models.Model):
     split the agreed amount.
     """
 
+    objects = ByEnrollment()
+
     enrollment = models.ForeignKey(
         Enrollment, on_delete=models.PROTECT, related_name='payment_plans',
     )
@@ -1001,6 +1039,8 @@ class PaymentPlan(models.Model):
 class Installment(models.Model):
     """One part of a payment plan: an amount and the day it is due."""
 
+    objects = ByPaymentPlan()
+
     plan = models.ForeignKey(
         PaymentPlan, on_delete=models.PROTECT, related_name='installments',
     )
@@ -1037,6 +1077,9 @@ class TeamsAccount(models.Model):
     ready to give again. A retired account (removed from Microsoft 365) is
     kept for the record and no longer counted.
     """
+
+    workspace = workspace_field()
+    objects = WorkspaceManager()
 
     RETIRE_FIELDS = {'is_active', 'retired_at', 'retired_by', 'retire_reason'}
 
@@ -1079,6 +1122,8 @@ class TeamsLicence(models.Model):
     paused the licence is paused too: still theirs, still counted, back in
     use when they resume.
     """
+
+    objects = ByEnrollment()
 
     # The only fields freeing may set, once.
     FREE_FIELDS = {'released_at', 'released_by', 'release_reason'}
@@ -1156,6 +1201,8 @@ class TeamsLicence(models.Model):
 
 
 class LeadCall(models.Model):
+    objects = ByLead()
+
     class Direction(models.TextChoices):
         INBOUND = 'inbound', 'Inbound'
         OUTBOUND = 'outbound', 'Outbound'
@@ -1194,6 +1241,8 @@ class LeadCall(models.Model):
 
 
 class LeadActivity(models.Model):
+    objects = ByLead()
+
     class ActivityType(models.TextChoices):
         CALL = 'call', 'Call'
         WHATSAPP = 'whatsapp', 'WhatsApp'
@@ -1234,6 +1283,8 @@ class LeadActivity(models.Model):
 
 
 class FollowUp(models.Model):
+    objects = ByLead()
+
     class Status(models.TextChoices):
         PENDING = 'pending', 'Pending'
         COMPLETED = 'completed', 'Completed'
@@ -1305,8 +1356,12 @@ class FollowUp(models.Model):
 
 
 class ReminderConfig(models.Model):
-    """Singleton row (pk=1): payment reminder switch and days. Off until turned on."""
+    """One row per workspace: payment reminder switch and days. Off until turned on."""
 
+    workspace = models.OneToOneField(
+        'workspace.Workspace', on_delete=models.CASCADE, related_name='+',
+        default=workspace_for_new_row,
+    )
     is_active = models.BooleanField(default=False)
     days_before = models.PositiveSmallIntegerField(default=3)
     late_days = models.PositiveSmallIntegerField(default=7)
@@ -1325,13 +1380,10 @@ class ReminderConfig(models.Model):
         if not (self.late_days < self.call_days):
             raise ValidationError('The call follow-up must come after the overdue email.')
 
-    def save(self, *args, **kwargs):
-        self.pk = 1
-        super().save(*args, **kwargs)
-
     @classmethod
     def load(cls):
-        obj, _ = cls.objects.get_or_create(pk=1)
+        """The current workspace's settings (made, switched off, the first time)."""
+        obj, _ = cls.objects.get_or_create(workspace_id=workspace_or_default())
         return obj
 
 
@@ -1342,6 +1394,8 @@ class ReminderLog(models.Model):
     another of the same step. A failed row stays, and the next run tries
     again with a new row.
     """
+
+    objects = ByEnrollment()
 
     class Step(models.TextChoices):
         BEFORE_DUE = 'before_due', 'Before due date'
@@ -1409,6 +1463,8 @@ def validate_file_address(value):
 
 
 class LeadDocument(models.Model):
+    objects = ByLead()
+
     lead = models.ForeignKey(
         Lead, on_delete=models.CASCADE, related_name='documents',
     )
@@ -1440,6 +1496,8 @@ class VoiceNote(models.Model):
     who can see the lead. Deleting the row removes the file (see voice_notes.py).
     """
 
+    objects = ByLead()
+
     lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name='voice_notes')
     enquiry = models.ForeignKey(
         LeadCourseInterest, on_delete=models.SET_NULL,
@@ -1469,6 +1527,9 @@ class VoiceNote(models.Model):
 
 
 class Notification(models.Model):
+    workspace = workspace_field()
+    objects = WorkspaceManager()
+
     recipient = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
         related_name='notifications',
