@@ -9,4 +9,4 @@ class CallMinutesTransactionFilter(django_filters.FilterSet):
 
     class Meta:
         model = CallMinutesTransaction
-        fields = ['type']
+        fields = ['type', 'user']

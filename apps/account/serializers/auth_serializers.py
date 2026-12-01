@@ -51,7 +51,11 @@ class BranchCheckedRefreshSerializer(TokenRefreshSerializer):
     set or made inactive, or when their password changed after sign-in."""
 
     def validate(self, attrs):
-        data = super().validate(attrs)
+        try:
+            data = super().validate(attrs)
+        except User.DoesNotExist:
+            # The account was deleted while signed in.
+            raise AuthenticationFailed('Sign in again.')
         token = AccessToken(data['access'])
         user = User.objects.filter(pk=token['user_id']).first()
         if user is None:

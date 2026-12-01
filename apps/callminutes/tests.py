@@ -407,3 +407,49 @@ class CallBalanceListTests(APITestCase):
         )
         row = next(r for r in response.data['results'] if r['id'] == self.counselor.id)
         self.assertLessEqual(len(row['recent_transactions']), 3)
+
+
+class CallMinutesHistoryTests(CallMinutesBase):
+    """GET /api/call-minutes/history/: staff see everyone's, others their own."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_authenticate(self.admin)
+        self.client.post(f'/api/users/{self.counselor.id}/call-minutes/add/', {'amount': 30, 'note': 'December'}, format='json')
+        self.client.post(f'/api/users/{self.admin.id}/call-minutes/add/', {'amount': 5}, format='json')
+        self.counselor.user_permissions.add(
+            Permission.objects.get(codename='add_leadcall', content_type__app_label='lead'),
+        )
+        self.client.force_authenticate(self.counselor)
+        self.assertEqual(self._post_call().status_code, 201)  # 90 seconds, with self.lead
+
+    def test_staff_see_everyone_and_can_narrow_to_one_person(self):
+        self.client.force_authenticate(self.admin)
+        response = self.client.get('/api/call-minutes/history/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['count'], 3)
+        mine = self.client.get('/api/call-minutes/history/', {'user': self.counselor.id})
+        self.assertEqual(mine.data['count'], 2)
+        topups = self.client.get('/api/call-minutes/history/', {'user': self.counselor.id, 'type': 'topup'})
+        self.assertEqual([row['note'] for row in topups.data['results']], ['December'])
+        self.assertEqual(topups.data['results'][0]['created_by_name'], 'Admin')
+
+    def test_a_call_row_names_the_lead(self):
+        self.client.force_authenticate(self.admin)
+        rows = self.client.get('/api/call-minutes/history/', {'type': 'deduction'}).data['results']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['amount'], -90)
+        self.assertEqual(rows[0]['lead_id'], self.lead.id)
+        self.assertEqual(rows[0]['lead_name'], 'Test Lead')
+
+    def test_others_see_only_their_own(self):
+        response = self.client.get('/api/call-minutes/history/')
+        self.assertEqual(response.data['count'], 2)
+        self.assertEqual({row['user'] for row in response.data['results']}, {self.counselor.id})
+        # Asking for someone else's gives nothing.
+        other = self.client.get('/api/call-minutes/history/', {'user': self.admin.id})
+        self.assertEqual(other.data['count'], 0)
+
+    def test_needs_sign_in(self):
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get('/api/call-minutes/history/').status_code, 401)

@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 
 from apps.account.models import User
+from apps.callminutes.filters import CallMinutesTransactionFilter
 from apps.callminutes.models import CallMinutesTransaction
 from apps.callminutes.serializers import (
     CallMinutesTransactionSerializer, UserCallBalanceSerializer,
@@ -53,8 +54,26 @@ class CallMinutesTransactionListView(ReadRights, generics.ListAPIView):
         return (
             CallMinutesTransaction.objects
             .filter(user_id=self.kwargs['user_id'])
-            .select_related('user', 'created_by', 'call')
+            .select_related('user', 'created_by', 'call__lead')
         )
+
+
+class CallMinutesLogView(ReadRights, generics.ListAPIView):
+    """Call minutes history: staff see everyone's (?user= narrows it to one
+    person), everyone else sees their own."""
+    read_perm = OPEN
+    serializer_class = CallMinutesTransactionSerializer
+    pagination_class = CustomPagination
+    permission_classes = [IsAuthenticated]
+    filter_backends = [DjangoFilterBackend, SearchFilter]
+    filterset_class = CallMinutesTransactionFilter
+    search_fields = ['user__name', 'user__email', 'note', 'call__lead__full_name']
+
+    def get_queryset(self):
+        qs = CallMinutesTransaction.objects.select_related('user', 'created_by', 'call__lead')
+        if not self.request.user.is_staff:
+            return qs.filter(user=self.request.user)
+        return qs
 
 
 @api_view(['GET'])
