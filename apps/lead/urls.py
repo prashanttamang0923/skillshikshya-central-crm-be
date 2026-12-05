@@ -14,7 +14,6 @@ from apps.lead.views import (
     LeadCallViewSet, LeadActivityViewSet, FollowUpViewSet, LeadDocumentViewSet, VoiceNoteViewSet,
     NotificationViewSet,
     GlobalFollowUpViewSet, GlobalEnrollmentViewSet, GlobalPaymentViewSet,
-    GlobalCallViewSet,
 )
 
 router = DefaultRouter()
